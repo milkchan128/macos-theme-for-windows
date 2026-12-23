@@ -3,7 +3,7 @@ param([string]$Step)
 $ErrorActionPreference = 'Continue'
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type @'
-using System; using System.Runtime.InteropServices;
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class U {
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -14,6 +14,23 @@ public static class U {
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int n);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(long p);
+  delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder b, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  public static R Bounds(IntPtr h) { R r; DwmGetWindowAttribute(h, 9, out r, 16); return r; }
+  public static List<string> All() { var o = new List<string>(); EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; var c = new StringBuilder(256); var t = new StringBuilder(256); GetClassName(h, c, 256); GetWindowText(h, t, 256); uint p; GetWindowThreadProcessId(h, out p); R r; GetWindowRect(h, out r); int k; DwmGetWindowAttribute(h, 14, out k, 4); string n = ""; try { n = System.Diagnostics.Process.GetProcessById((int)p).ProcessName; } catch {} o.Add(h + " [" + c + "] '" + t + "' " + n + " " + r.l + "," + r.t + "-" + r.r + "," + r.b + " cloak=" + k); return true; }, IntPtr.Zero); return o; }
   public struct R { public int l, t, r, b; }
 }
 '@
@@ -36,7 +53,11 @@ function WinClick($class, $x, $y) {
   Click ([int]($r.l + (28 + $x) * $k)) ([int]($r.t + (28 + $y) * $k))
 }
 function WaitWin($class, $sec = 15) { $u = (Get-Date).AddSeconds($sec); while ([U]::FindWindow($class, [NullString]::Value) -eq 0 -and (Get-Date) -lt $u) { Start-Sleep -Milliseconds 200 } }
+# 그 자리를 창이 무엇이라고 답하는지 (1 본문, 2 제목 표시줄, 8 최소화, 9 최대화, 20 닫기)
+function Hit($w, $x, $y) { [int][U]::SendMessage($w, 0x84, 0, [IntPtr](($y -shl 16) -bor $x)) }
 function Wait($ms) { Start-Sleep -Milliseconds $ms }
+function StartShell { if (-not (Get-Process macos-theme -EA 0)) { Start-Process C:\mtw\macos-theme.exe '--shell'; WaitWin MacThemeHub; Wait 4000 } }
+function StopShell { [void][U]::SendMessage([U]::FindWindow('MacThemeHub', [NullString]::Value), 0x8002, 0, 0); Wait 3500 }
 function Usage { Get-Process macos-theme -EA 0 | Select-Object Id, @{n='CPUs';e={[math]::Round($_.CPU,2)}}, @{n='PrivateMB';e={[math]::Round($_.PrivateMemorySize64/1MB,1)}}, @{n='WsMB';e={[math]::Round($_.WorkingSet64/1MB,1)}}, HandleCount | Format-Table | Out-String }
 Start-Transcript "C:\out\guest.log" -Force | Out-Null
 "screen $W x $H"

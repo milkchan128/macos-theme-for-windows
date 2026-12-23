@@ -2,3 +2,4 @@
 /dist
 /tools/sandbox/out
 *.key
+/tools/vm/out
