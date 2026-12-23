@@ -29,7 +29,9 @@ jobs:
       - name: 테스트
         run: cargo test --workspace --locked
       - name: 빌드
-        run: cargo build --release --locked
+        run: |
+          cargo build --release --locked -p app
+          cargo build --profile dll --locked -p frame
       - name: 묶기와 서명
         env:
           MTW_SIGN_KEY: ${{ secrets.MTW_SIGN_KEY }}

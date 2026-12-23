@@ -1,7 +1,7 @@
 //! 배포 도구.
 //! `cargo xtask keygen <개인 키 파일>`: 서명 키 생성. 공개 키는 assets/update-key.pub에 쓴다.
 //! `cargo xtask icon`: 로고 도안으로 assets/app.ico를 다시 만든다.
-//! `cargo xtask pack [실행 파일]`: dist에 설치 파일을 만들고, MTW_SIGN_KEY가 있으면 서명한다.
+//! `cargo xtask pack [실행 파일] [DLL]`: dist에 설치 파일을 만들고, MTW_SIGN_KEY가 있으면 서명한다.
 use kit::windows::Win32::Graphics::Direct2D::*;
 use kit::windows::Win32::Graphics::Imaging::*;
 use kit::windows::Win32::System::Com::*;
@@ -19,8 +19,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     match args.first().map(String::as_str) {
         Some("keygen") => keygen(args.get(1).ok_or("개인 키를 저장할 경로가 필요합니다")?),
         Some("icon") => icon(),
-        Some("pack") => pack(args.get(1).map_or("target/release/macos-theme.exe", String::as_str)),
-        _ => Err("사용법: cargo xtask keygen <파일> | icon | pack [실행 파일]".into()),
+        Some("pack") => pack(args.get(1).map_or("target/release/macos-theme.exe", String::as_str), args.get(2).map_or("target/dll/macos_theme_frame.dll", String::as_str)),
+        _ => Err("사용법: cargo xtask keygen <파일> | icon | pack [실행 파일] [DLL]".into()),
     }
 }
 
@@ -86,7 +86,7 @@ fn logo_png(size: u32) -> Result<Vec<u8>, Box<dyn Error>> {
     }
 }
 
-fn pack(exe: &str) -> Result<(), Box<dyn Error>> {
+fn pack(exe: &str, dll: &str) -> Result<(), Box<dyn Error>> {
     let version = env!("CARGO_PKG_VERSION");
     let mut files: archive::Files = vec![("version".into(), version.into())];
     for dir in ["fonts", "wallpapers"] {
@@ -96,6 +96,8 @@ fn pack(exe: &str) -> Result<(), Box<dyn Error>> {
             files.push((format!("{dir}/{}", e.file_name().to_string_lossy()), fs::read(e.path())?));
         }
     }
+    // 제목 표시줄 DLL은 오류 처리 방식이 달라 `cargo build --profile dll -p frame`으로 따로 만든다.
+    files.push(("macos-theme-frame.dll".into(), fs::read(dll)?));
     for f in ["LICENSE", "THIRD-PARTY.md"] {
         files.push((f.into(), fs::read(f)?));
     }

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/kit", "crates/app", "crates/xtask"]
+members = ["crates/kit", "crates/app", "crates/frame", "crates/xtask"]
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.5.0"
 edition = "2024"
 license = "MIT"
 
@@ -32,3 +32,8 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+
+# 다른 프로그램 안에서 도는 DLL. 오류를 붙잡아 그 프로그램이 함께 끝나지 않게 한다.
+[profile.dll]
+inherits = "release"
+panic = "unwind"

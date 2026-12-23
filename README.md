@@ -46,7 +46,8 @@ Rust(stable)와 Visual Studio Build Tools(C++ 워크로드)가 필요합니다.
 
 ```powershell
 cargo test --workspace
-cargo build --release
+cargo build --release -p app
+cargo build --profile dll -p frame   # 제목 표시줄 DLL
 cargo xtask pack        # dist에 설치 파일을 만듭니다
 ```
 
