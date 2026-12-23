@@ -68,10 +68,9 @@ pub struct Config {
     pub menubar_date: bool,
     pub menubar_seconds: bool,
     pub menubar_battery_percent: bool,
-    pub wallpaper: bool,
     pub auto_update: bool,
-    /// 숨길 트레이 아이콘의 실행 파일 이름.
-    pub tray_hidden: Vec<String>,
+    /// 로그인할 때 셸을 자동으로 시작한다.
+    pub autostart: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -89,9 +88,8 @@ impl Default for Config {
             menubar_date: true,
             menubar_seconds: false,
             menubar_battery_percent: true,
-            wallpaper: true,
             auto_update: true,
-            tray_hidden: vec![],
+            autostart: true,
         }
     }
 }

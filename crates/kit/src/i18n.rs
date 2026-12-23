@@ -5,7 +5,11 @@ use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 pub fn korean() -> bool {
     static KO: OnceLock<bool> = OnceLock::new();
-    *KO.get_or_init(|| unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x12)
+    // 언어를 바꾸지 않고 영어 화면을 확인할 수 있도록 환경 변수를 먼저 본다.
+    *KO.get_or_init(|| match std::env::var("MTW_LANG").as_deref() {
+        Ok(l) => l == "ko",
+        Err(_) => (unsafe { GetUserDefaultUILanguage() }) & 0x3FF == 0x12,
+    })
 }
 /// Windows 표시 언어가 한국어면 앞의 문구, 아니면 영어 문구.
 pub fn t(ko: &'static str, en: &'static str) -> &'static str {

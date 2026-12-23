@@ -1,12 +1,17 @@
 //! 셸, 설정, 설치 화면이 함께 쓰는 렌더링·창·설정 공통부.
+pub mod archive;
 pub mod config;
+pub mod fontpack;
 pub mod gfx;
 pub mod glass;
+pub mod http;
 pub mod i18n;
 pub mod icons;
+pub mod image;
 pub mod motion;
 pub mod paths;
 pub mod reg;
+pub mod sign;
 pub mod text;
 pub mod theme;
 pub mod window;

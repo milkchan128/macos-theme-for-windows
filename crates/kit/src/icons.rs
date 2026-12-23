@@ -1,5 +1,7 @@
 //! 직접 그린 24×24 선 아이콘과 제품 로고. 모두 SVG 문자열이다.
-use crate::gfx::Rgba;
+use crate::gfx::{Canvas, Rgba, rect};
+use windows::Win32::Graphics::Direct2D::ID2D1Geometry;
+use windows::core::{Interface, Result};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
@@ -36,68 +38,82 @@ impl Icon {
             // 다리 주탑 사이로 해가 걸린 형태. Apple 로고와 무관한 자체 도안이다.
             Self::Logo => format!(
                 "{}{}",
-                line(r#"<path d="M3 17.5h18M7.5 20.5V5M16.5 20.5V5M3 13.5C5 12.5 6.8 9.6 7.5 6c1.2 5 3 7.4 4.5 7.4S15.300 11 16.500 6c.7 3.600 2.500 6.500 4.500 7.500"/>"#),
-                solid(r#"<circle cx="12" cy="7" r="2.100"/>"#)
+                solid(r#"<rect x="6.3" y="3.5" width="2.6" height="17" rx="1.3"/><rect x="15.1" y="3.5" width="2.6" height="17" rx="1.3"/><rect x="1.5" y="15" width="21" height="2.5" rx="1.25"/>"#),
+                line(r#"<path d="M2 12.5C4.5 11.5 6.6 9 7.6 5.5 9 10 10.5 11.8 12 11.8S15 10 16.4 5.5c1 3.5 3.1 6 5.6 7"/>"#)
             ),
             Self::Gear => line(
-                r#"<circle cx="12" cy="12" r="3.200"/><path d="M12 3.200v2.300M12 18.500v2.300M3.200 12h2.300M18.500 12h2.300M5.800 5.800l1.600 1.600M16.600 16.600l1.600 1.600M18.200 5.800l-1.600 1.600M7.400 16.600l-1.600 1.600"/><circle cx="12" cy="12" r="6.500"/>"#,
+                r#"<circle cx="12" cy="12" r="3.2"/><path d="M12 3.2v2.3M12 18.5v2.3M3.2 12h2.3M18.5 12h2.3M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6l-1.6 1.6"/><circle cx="12" cy="12" r="6.5"/>"#,
             ),
             Self::Palette => format!(
                 "{}{}",
-                line(r#"<circle cx="12" cy="12" r="8.500"/>"#),
-                solid(r#"<path d="M12 3.500a8.500 8.500 0 0 1 0 17z"/>"#)
+                line(r#"<circle cx="12" cy="12" r="8.5"/>"#),
+                solid(r#"<path d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>"#)
             ),
             Self::Dock => format!(
                 "{}{}",
-                line(r#"<rect x="3" y="4.500" width="18" height="15" rx="3"/>"#),
-                solid(r#"<rect x="6" y="13.500" width="3.200" height="3.200" rx="0.900"/><rect x="10.400" y="13.500" width="3.200" height="3.200" rx="0.900"/><rect x="14.800" y="13.500" width="3.200" height="3.200" rx="0.900"/>"#)
+                line(r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/>"#),
+                solid(r#"<rect x="6" y="13.5" width="3.2" height="3.2" rx="0.9"/><rect x="10.4" y="13.5" width="3.2" height="3.2" rx="0.9"/><rect x="14.8" y="13.5" width="3.2" height="3.2" rx="0.9"/>"#)
             ),
             Self::MenuBar => format!(
                 "{}{}",
-                line(r#"<rect x="3" y="4.500" width="18" height="15" rx="3"/>"#),
-                solid(r#"<path d="M6 4.500h12a3 3 0 0 1 3 3v1.500H3V7.500a3 3 0 0 1 3-3z"/>"#)
+                line(r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/>"#),
+                solid(r#"<path d="M6 4.5h12a3 3 0 0 1 3 3v1.5H3V7.5a3 3 0 0 1 3-3z"/>"#)
             ),
-            Self::Text => line(r#"<path d="M4 18.500L9 5.500l5 13M5.800 14h6.400M16 18.500v-6M20 12.500v6"/><circle cx="18" cy="15.500" r="2.800"/>"#),
-            Self::Update => line(r#"<path d="M12 7.500v7M9 11.800l3 3 3-3"/><circle cx="12" cy="12" r="8.500"/>"#),
-            Self::Info => format!("{}{}", line(r#"<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5.300"/>"#), solid(r#"<circle cx="12" cy="7.900" r="1.100"/>"#)),
+            Self::Text => line(r#"<path d="M4 18.5L9 5.5l5 13M5.8 14h6.4M16 18.5v-6M20 12.5v6"/><circle cx="18" cy="15.5" r="2.8"/>"#),
+            Self::Update => line(r#"<path d="M12 7.5v7M9 11.8l3 3 3-3"/><circle cx="12" cy="12" r="8.5"/>"#),
+            Self::Info => format!("{}{}", line(r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.3"/>"#), solid(r#"<circle cx="12" cy="7.9" r="1.1"/>"#)),
             Self::Battery(p, charging) => {
                 let w = 14.0 * p.min(100) as f32 / 100.0;
                 let mut s = format!(
                     "{}{}",
-                    line(r#"<rect x="2" y="7.500" width="18" height="9.500" rx="3"/>"#),
-                    solid(&format!(r#"<rect x="4" y="9.500" width="{w:.1}" height="5.500" rx="1.300"/><path d="M21.500 10.500c1 .3 1.500.9 1.500 1.750s-.5 1.450-1.500 1.750z"/>"#))
+                    line(r#"<rect x="2" y="7.5" width="18" height="9.5" rx="3"/>"#),
+                    solid(&format!(r#"<rect x="4" y="9.5" width="{w:.1}" height="5.5" rx="1.3"/><path d="M21.5 10.5c1 .3 1.5.9 1.5 1.75s-.5 1.45-1.5 1.75z"/>"#))
                 );
                 if charging {
-                    s += r##"<path d="M12 5.500l-4 7h3l-1 6 4.500-7.500h-3z" fill="#34c759"/>"##;
+                    s += r##"<path d="M12 5.5l-4 7h3l-1 6 4.5-7.5h-3z" fill="#34c759"/>"##;
                 }
                 s
             }
             Self::Wifi => format!(
                 "{}{}",
-                line(r#"<path d="M3 9.500a13 13 0 0 1 18 0M6 12.900a8.700 8.700 0 0 1 12 0M9 16.100a4.400 4.400 0 0 1 6 0"/>"#),
-                solid(r#"<circle cx="12" cy="18.900" r="1.200"/>"#)
+                line(r#"<path d="M3 9.5a13 13 0 0 1 18 0M6 12.9a8.7 8.7 0 0 1 12 0M9 16.1a4.4 4.4 0 0 1 6 0"/>"#),
+                solid(r#"<circle cx="12" cy="18.9" r="1.2"/>"#)
             ),
-            Self::WifiOff => line(r#"<path d="M3 9.500a13 13 0 0 1 18 0M6 12.900a8.700 8.700 0 0 1 12 0M9 16.100a4.400 4.400 0 0 1 6 0M4.500 4.500l15 15"/>"#),
-            Self::Ethernet => line(r#"<rect x="8.500" y="3.500" width="7" height="5.500" rx="1.500"/><rect x="3" y="15" width="7" height="5.500" rx="1.500"/><rect x="14" y="15" width="7" height="5.500" rx="1.500"/><path d="M12 9v3M6.500 15v-1.500A1.500 1.500 0 0 1 8 12h8a1.500 1.500 0 0 1 1.500 1.500V15"/>"#),
+            Self::WifiOff => line(r#"<path d="M3 9.5a13 13 0 0 1 18 0M6 12.9a8.7 8.7 0 0 1 12 0M9 16.1a4.4 4.4 0 0 1 6 0M4.5 4.5l15 15"/>"#),
+            Self::Ethernet => line(r#"<rect x="8.5" y="3.5" width="7" height="5.5" rx="1.5"/><rect x="3" y="15" width="7" height="5.5" rx="1.5"/><rect x="14" y="15" width="7" height="5.5" rx="1.5"/><path d="M12 9v3M6.5 15v-1.5A1.5 1.5 0 0 1 8 12h8a1.5 1.5 0 0 1 1.5 1.5V15"/>"#),
             Self::Speaker(level) => {
                 let waves = match level {
-                    0 => r#"<path d="M15.500 9.500l5 5M20.500 9.500l-5 5"/>"#,
-                    1..=33 => r#"<path d="M15 9.700a3.300 3.300 0 0 1 0 4.600"/>"#,
-                    34..=66 => r#"<path d="M15 9.700a3.300 3.300 0 0 1 0 4.600M17.300 7.400a6.500 6.500 0 0 1 0 9.200"/>"#,
-                    _ => r#"<path d="M15 9.700a3.300 3.300 0 0 1 0 4.600M17.300 7.400a6.500 6.500 0 0 1 0 9.200M19.600 5.100a9.800 9.800 0 0 1 0 13.800"/>"#,
+                    0 => r#"<path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/>"#,
+                    1..=33 => r#"<path d="M15 9.7a3.3 3.3 0 0 1 0 4.6"/>"#,
+                    34..=66 => r#"<path d="M15 9.7a3.3 3.3 0 0 1 0 4.6M17.3 7.4a6.5 6.5 0 0 1 0 9.2"/>"#,
+                    _ => r#"<path d="M15 9.7a3.3 3.3 0 0 1 0 4.6M17.3 7.4a6.5 6.5 0 0 1 0 9.2M19.6 5.1a9.8 9.8 0 0 1 0 13.8"/>"#,
                 };
-                format!("{}{}", solid(r#"<path d="M3 9.800A1.300 1.300 0 0 1 4.300 8.500H7l4-3.600a.8.8 0 0 1 1.300.6v13a.8.8 0 0 1-1.300.6l-4-3.600H4.300A1.300 1.300 0 0 1 3 14.200z"/>"#), line(waves))
+                format!("{}{}", solid(r#"<path d="M3 9.8A1.3 1.3 0 0 1 4.3 8.5H7l4-3.6a.8.8 0 0 1 1.3.6v13a.8.8 0 0 1-1.3.6l-4-3.6H4.3A1.3 1.3 0 0 1 3 14.2z"/>"#), line(waves))
             }
             Self::Controls => format!(
                 "{}{}",
-                line(r#"<rect x="3" y="4.500" width="18" height="6.500" rx="3.250"/><rect x="3" y="13.500" width="18" height="6.500" rx="3.250"/>"#),
-                solid(r#"<circle cx="17.500" cy="7.750" r="2"/><circle cx="6.500" cy="16.750" r="2"/>"#)
+                line(r#"<rect x="3" y="4.5" width="18" height="6.5" rx="3.25"/><rect x="3" y="13.5" width="18" height="6.5" rx="3.25"/>"#),
+                solid(r#"<circle cx="17.5" cy="7.75" r="2"/><circle cx="6.5" cy="16.75" r="2"/>"#)
             ),
-            Self::Check => line(r#"<path d="M5.500 12.500l4.300 4.300 8.700-9.300"/>"#),
-            Self::ChevronRight => line(r#"<path d="M9.500 6l6 6-6 6"/>"#),
-            Self::Search => line(r#"<circle cx="10.500" cy="10.500" r="6"/><path d="M15 15l5 5"/>"#),
-            Self::Warning => format!("{}{}", line(r#"<path d="M12 4l9 15.500H3zM12 10v4.500"/>"#), solid(r#"<circle cx="12" cy="17" r="1"/>"#)),
+            Self::Check => line(r#"<path d="M5.5 12.5l4.3 4.3 8.7-9.3"/>"#),
+            Self::ChevronRight => line(r#"<path d="M9.5 6l6 6-6 6"/>"#),
+            Self::Search => line(r#"<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>"#),
+            Self::Warning => format!("{}{}", line(r#"<path d="M12 4l9 15.5H3zM12 10v4.5"/>"#), solid(r#"<circle cx="12" cy="17" r="1"/>"#)),
         };
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#)
     }
+}
+
+/// 앱 아이콘. `(x, y)`에서 `size` 크기로 주황색 판 위에 로고를 그린다.
+pub fn tile(c: &Canvas, x: f32, y: f32, size: f32) -> Result<()> {
+    let geo: ID2D1Geometry = c.squircle(rect(x, y, size, size))?.cast()?;
+    let base = c.gradient((x, y), (x, y + size), &[(0.0, Rgba::hex(0xFFA24F)), (0.55, Rgba::hex(0xF0603A)), (1.0, Rgba::hex(0xC93A35))])?;
+    let white = |a| Rgba::hexa(0xFFFFFF, a);
+    let edge = c.gradient((x, y), (x + size * 0.6, y + size), &[(0.0, white(0.7)), (0.4, white(0.08)), (1.0, white(0.3))])?;
+    unsafe { c.dc.FillGeometry(&geo, &base, None) };
+    c.svg(&Icon::Logo.svg(Rgba::hex(0xFFFFFF)), 24.0, (x + size * 0.17, y + size * 0.17), size * 0.66)?;
+    c.clipped(&geo, || {
+        unsafe { c.dc.DrawGeometry(&geo, &edge, size * 0.025, None) };
+        Ok(())
+    })
 }

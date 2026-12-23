@@ -54,7 +54,7 @@ fn spring3(prop: &HSTRING, visual: &impl Interface, to: Vector3, kind: Spring) -
 }
 pub fn offset(visual: &impl Interface, x: f32, y: f32, kind: Spring) -> Result<()> {
     let visual = &visual.cast::<Visual>()?;
-    let to = Vector3 { x: x, y: y, z: 0.0 };
+    let to = Vector3 { x, y, z: 0.0 };
     if reduced() {
         visual.StopAnimation(h!("Offset"))?;
         return visual.SetOffset(to);

@@ -1,7 +1,6 @@
 //! 글꼴 선택과 텍스트 배치.
 use crate::gfx::{Canvas, Rgba, gfx};
 use std::cell::RefCell;
-use std::path::PathBuf;
 use windows::UI::Composition::SpriteVisual;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -42,12 +41,12 @@ struct Fonts {
 
 thread_local! {
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
-    static FONT_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static FONT_DATA: RefCell<Vec<Vec<u8>>> = const { RefCell::new(vec![]) };
 }
 
-/// Pretendard 파일이 들어 있는 폴더. 지정하지 않으면 실행 파일 옆 `fonts`를 쓴다.
-pub fn set_font_dir(p: PathBuf) {
-    FONT_DIR.set(Some(p));
+/// 설치 프로그램처럼 글꼴 파일이 옆에 없을 때 메모리에서 바로 쓴다. 지정하지 않으면 실행 파일 옆 `fonts`를 읽는다.
+pub fn set_font_data(files: Vec<Vec<u8>>) {
+    FONT_DATA.set(files);
     FONTS.set(None);
 }
 
@@ -83,7 +82,22 @@ fn load() -> Fonts {
         return Fonts { collection: None, names };
     }
     let same = |n: &str| [Regular, Medium, Semibold, Bold].map(|w| (w, n.to_string()));
-    let dir = FONT_DIR.with_borrow(|d| d.clone()).unwrap_or_else(|| crate::paths::exe_dir().join("fonts"));
+    let dir = crate::paths::exe_dir().join("fonts");
+    let memory = |files: &[Vec<u8>]| -> Result<IDWriteFontCollection> {
+        let f = &gfx().dwrite;
+        unsafe {
+            let loader = f.CreateInMemoryFontFileLoader()?;
+            f.cast::<IDWriteFactory>()?.RegisterFontFileLoader(&loader)?;
+            let b: IDWriteFontSetBuilder1 = f.CreateFontSetBuilder()?;
+            for d in files {
+                b.AddFontFile(&loader.CreateInMemoryFontFileReference(&f.cast::<IDWriteFactory>()?, d.as_ptr().cast(), d.len() as u32, None)?)?;
+            }
+            f.CreateFontCollectionFromFontSet(&b.CreateFontSet()?)?.cast()
+        }
+    };
+    let files = || -> Result<IDWriteFontCollection> {
+        FONT_DATA.with_borrow(|d| if d.is_empty() { Err(Error::empty()) } else { memory(d) })
+    };
     let private = || -> Result<IDWriteFontCollection> {
         let f = &gfx().dwrite;
         unsafe {
@@ -101,7 +115,7 @@ fn load() -> Fonts {
             f.CreateFontCollectionFromFontSet(&b.CreateFontSet()?)?.cast()
         }
     };
-    match private() {
+    match files().or_else(|_| private()) {
         Ok(c) => Fonts { collection: Some(c), names: same("Pretendard") },
         Err(_) if has_family("Pretendard") => Fonts { collection: None, names: same("Pretendard") },
         Err(_) => Fonts { collection: None, names: same("Malgun Gothic") },
@@ -116,6 +130,21 @@ pub struct Style {
 }
 pub fn style(size: f32, weight: Weight, color: Rgba) -> Style {
     Style { size, weight, color }
+}
+
+/// 한글은 음절 사이 어디서나 줄이 바뀌므로, 글자 사이에 보이지 않는 연결 문자를 넣어 띄어쓰기에서만 바뀌게 한다.
+fn keep_words(s: &str) -> String {
+    let hangul = |c: char| ('가'..='힣').contains(&c);
+    let mut out = String::with_capacity(s.len() * 2);
+    let mut last = ' ';
+    for c in s.chars() {
+        if (hangul(c) && !last.is_whitespace()) || (hangul(last) && !c.is_whitespace()) {
+            out.push('\u{2060}');
+        }
+        out.push(c);
+        last = c;
+    }
+    out
 }
 
 pub fn layout(s: &str, st: Style, max_w: f32, align: Align, wrap: bool) -> Result<IDWriteTextLayout> {
@@ -133,7 +162,7 @@ pub fn layout(s: &str, st: Style, max_w: f32, align: Align, wrap: bool) -> Resul
                 st.size,
                 w!("ko-KR"),
             )?;
-            let utf16: Vec<u16> = s.encode_utf16().collect();
+            let utf16: Vec<u16> = if wrap { keep_words(s) } else { s.into() }.encode_utf16().collect();
             let l = dw.CreateTextLayout(&utf16, &fmt, max_w.max(1.0), 4000.0)?;
             l.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -166,7 +195,7 @@ impl Canvas<'_> {
         let l = layout(s, st, max_w, align, wrap)?;
         let b = self.brush(st.color)?;
         let target: &ID2D1RenderTarget = self.dc;
-        unsafe { target.DrawTextLayout(Vector2 { x: x, y: y }, &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) };
+        unsafe { target.DrawTextLayout(Vector2 { x, y }, &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) };
         Ok(())
     }
 }
@@ -178,4 +207,14 @@ pub fn label(s: &str, st: Style, width: Option<f32>, align: Align, wrap: bool, s
     let v = gfx().sprite(w, h)?;
     v.SetBrush(&gfx().paint(w, h, scale, |c| c.text(s, st, 0.0, 0.0, w, align, wrap))?)?;
     Ok((v, w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn 띄어쓰기에서만_줄이_바뀐다() {
+        assert_eq!(keep_words("할 수 A씨."), "할 수 A\u{2060}씨\u{2060}.");
+        assert_eq!(keep_words("plain text"), "plain text");
+    }
 }

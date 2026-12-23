@@ -1,11 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["crates/kit", "crates/app"]
+members = ["crates/kit", "crates/app", "crates/xtask"]
+default-members = ["crates/app"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+[workspace.lints.clippy]
+# 그리기 함수는 좌표와 모양을 함께 받는 편이 읽기 쉽다.
+too_many_arguments = "allow"
+type_complexity = "allow"
 
 [workspace.dependencies]
 kit = { path = "crates/kit" }

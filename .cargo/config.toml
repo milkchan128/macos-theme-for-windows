@@ -1,3 +1,7 @@
+# 내려받기 폴더에 심어 둔 DLL이 섞여 들지 않도록 System32에서만 찾게 한다.
 # VC++ 재배포 패키지 없이 실행되도록 CRT를 정적으로 링크한다.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
+
+[alias]
+xtask = "run -q -p xtask --"

@@ -172,7 +172,11 @@ pub struct Canvas<'a> {
     pub scale: f32,
 }
 
-impl Canvas<'_> {
+impl<'a> Canvas<'a> {
+    /// 화면 밖 그리기용. 아이콘 파일을 만들 때 쓴다.
+    pub fn new(dc: &'a ID2D1DeviceContext, d2d: &'a ID2D1Factory1) -> Self {
+        Self { dc, d2d, base: Matrix3x2::identity(), scale: 1.0 }
+    }
     pub fn brush(&self, c: Rgba) -> Result<ID2D1SolidColorBrush> {
         unsafe { self.dc.CreateSolidColorBrush(&c.d2d(), None) }
     }
