@@ -1,0 +1,61 @@
+# 함께 배포하는 오픈 소스
+
+macos-theme-for-windows에 들어 있는 다른 사람의 저작물과 라이선스입니다.
+This file lists third-party works included in macos-theme-for-windows.
+
+## 글꼴 / Font
+
+- Pretendard: Copyright (c) 2021, Kil Hyung-jin. SIL Open Font License 1.1
+  https://github.com/orioncactus/pretendard
+  라이선스 전문은 `fonts/OFL.txt`에 있습니다.
+  시스템 글꼴 적용을 켜면 사용자의 PC 안에서만 이름을 바꾼 묶음을 만들며, 그 묶음은 배포하지 않습니다.
+
+Apple과 Microsoft의 글꼴, 아이콘, 배경화면은 들어 있지 않습니다.
+
+## Rust 라이브러리 / Rust libraries
+
+| 이름 | 라이선스 | 주소 |
+|---|---|---|
+| itoa v1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
+| memchr v2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
+| serde v1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde_core v1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde_json v1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| windows v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-collections v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-core v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-future v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-link v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-numerics v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-reference v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-result v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-strings v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-threading v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-time v0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| zmij v1.0.23 | MIT | https://github.com/dtolnay/zmij |
+
+`MIT OR Apache-2.0`로 표시된 라이브러리는 MIT 라이선스를 선택해 사용합니다.
+
+### MIT License
+
+- itoa, serde, serde_core, serde_json, zmij: Copyright (c) David Tolnay, Erick Tryzelaar
+- memchr: Copyright (c) 2015 Andrew Gallant
+- windows, windows-*: Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
