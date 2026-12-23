@@ -1,0 +1,66 @@
+//! 색과 크기 토큰.
+use crate::config::{Appearance, Config};
+use crate::gfx::Rgba;
+use windows::core::w;
+
+pub const PANEL_RADIUS: f32 = 16.0;
+pub const WINDOW_RADIUS: f32 = 16.0;
+pub const CONTROL_RADIUS: f32 = 7.0;
+pub const CLOSE: Rgba = Rgba::hex(0xFF5F57);
+pub const MINIMIZE: Rgba = Rgba::hex(0xFEBC2E);
+pub const ZOOM: Rgba = Rgba::hex(0x28C840);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Theme {
+    pub dark: bool,
+    /// 0은 완전 투명, 1은 완전히 물든 유리.
+    pub tint: f32,
+    pub accent: Rgba,
+}
+
+impl Theme {
+    pub fn load(c: &Config) -> Self {
+        let dark = match c.appearance {
+            Appearance::Light => false,
+            Appearance::Dark => true,
+            Appearance::Auto => system_dark(),
+        };
+        Self { dark, tint: c.glass_tint.clamp(0.0, 1.0), accent: c.accent.color(dark) }
+    }
+    fn pick(&self, light: Rgba, dark: Rgba) -> Rgba {
+        if self.dark { dark } else { light }
+    }
+    pub fn text(&self) -> Rgba {
+        self.pick(Rgba::hexa(0x000000, 0.86), Rgba::hexa(0xFFFFFF, 0.92))
+    }
+    pub fn text2(&self) -> Rgba {
+        self.pick(Rgba::hexa(0x000000, 0.55), Rgba::hexa(0xFFFFFF, 0.58))
+    }
+    pub fn separator(&self) -> Rgba {
+        self.pick(Rgba::hexa(0x000000, 0.10), Rgba::hexa(0xFFFFFF, 0.12))
+    }
+    pub fn fill(&self) -> Rgba {
+        self.pick(Rgba::hexa(0x000000, 0.06), Rgba::hexa(0xFFFFFF, 0.10))
+    }
+    pub fn window(&self) -> Rgba {
+        self.pick(Rgba::hex(0xF6F6F8), Rgba::hex(0x1E1E20))
+    }
+    pub fn card(&self) -> Rgba {
+        self.pick(Rgba::hex(0xFFFFFF), Rgba::hex(0x2A2A2D))
+    }
+    pub fn sidebar(&self) -> Rgba {
+        self.pick(Rgba::hexa(0xEDEDF1, 0.72), Rgba::hexa(0x28282B, 0.66))
+    }
+    /// 유리 위에 덮는 색. 슬라이더 값에 따라 비침이 달라진다.
+    pub fn glass(&self) -> Rgba {
+        self.pick(Rgba::hexa(0xFAFAFC, 0.16 + 0.72 * self.tint), Rgba::hexa(0x1C1C1F, 0.22 + 0.66 * self.tint))
+    }
+}
+
+pub fn system_dark() -> bool {
+    crate::reg::user_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("AppsUseLightTheme")) == Some(0)
+}
+/// "투명 효과"를 끈 PC에서는 뒤 배경 흐림 대신 불투명한 색을 쓴다.
+pub fn transparency_on() -> bool {
+    crate::reg::user_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("EnableTransparency")) != Some(0)
+}
