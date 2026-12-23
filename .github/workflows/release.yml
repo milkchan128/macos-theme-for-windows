@@ -1,0 +1,46 @@
+# v* 태그를 올리면 설치 파일을 만들어 GitHub Releases에 공개한다.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 태그와 버전 확인
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::태그 $GITHUB_REF_NAME 와 Cargo.toml 버전 $version 이 다릅니다."; exit 1
+          fi
+      - name: 서명 키 확인
+        shell: bash
+        env:
+          MTW_SIGN_KEY: ${{ secrets.MTW_SIGN_KEY }}
+        run: |
+          if [ -z "$MTW_SIGN_KEY" ]; then
+            echo "::error::저장소 비밀 값 MTW_SIGN_KEY가 없습니다. Settings > Secrets and variables > Actions에서 등록해 주세요."; exit 1
+          fi
+      - name: 테스트
+        run: cargo test --workspace --locked
+      - name: 빌드
+        run: cargo build --release --locked
+      - name: 묶기와 서명
+        env:
+          MTW_SIGN_KEY: ${{ secrets.MTW_SIGN_KEY }}
+        run: cargo xtask pack
+      - name: 공개
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f dist/latest.json
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          test -f "$notes"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes" \
+            dist/macos-theme-for-windows-setup.exe dist/latest.json
