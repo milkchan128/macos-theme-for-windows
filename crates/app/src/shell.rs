@@ -32,6 +32,7 @@ const T_CLOCK: usize = 2;
 const T_REBUILD: usize = 3;
 const T_INPUT: usize = 4;
 const T_GUARD: usize = 5;
+const T_QUIET: usize = 6;
 
 /// Dock 한 칸에 해당하는 앱.
 #[derive(Clone)]
@@ -211,8 +212,8 @@ impl Shell {
                 self.reserves.borrow_mut().push(r);
                 self.bars.borrow_mut().push(b);
             }
-            if m.primary || cfg.dock_all_monitors {
-                if let Some(d) = Dock::new(*m, &cfg, theme).log("Dock") {
+            if (m.primary || cfg.dock_all_monitors)
+                && let Some(d) = Dock::new(*m, &cfg, theme).log("Dock") {
                     if d.reserved() > 0 {
                         let r = Reserve::new(d.hwnd());
                         r.set(m.rect, ABE_BOTTOM, d.reserved());
@@ -220,7 +221,6 @@ impl Shell {
                     }
                     self.docks.borrow_mut().push(d);
                 }
-            }
         }
         self.covered.replace(vec![true; monitors.len()]);
         self.monitors.replace(monitors);
@@ -270,6 +270,7 @@ impl Shell {
     }
 
     fn sync(&self, force: bool) {
+        self.tray.keep_front();
         let fg = unsafe { GetForegroundWindow() };
         if !fg.is_invalid() && apps::pid(fg) != std::process::id() {
             self.active.set(fg);
@@ -367,11 +368,21 @@ impl Shell {
                             self.status.borrow_mut().input = self.monitoring.read().input;
                             self.update_bars();
                         }
+                        T_QUIET => self.quiet.set(false),
                         T_GUARD => {
                             // 시작 직후 탐색기가 작업 표시줄을 다시 띄우는 경우를 한 번 더 막는다.
                             let _ = KillTimer(Some(hwnd), T_GUARD);
                             taskbar::hide();
-                            self.quiet.set(false);
+                            // 시작하는 동안 뒤로 밀려 놓친 아이콘이 있으면 다시 등록을 부탁한다.
+                            if self.tray.keep_front() {
+                                self.tray.announce();
+                            }
+                            SetTimer(Some(hwnd), T_QUIET, 500, None);
+                            // 로그인 직후에는 화면 합성이 준비되지 않아 유리가 회색으로 굳으므로 이때 연다.
+                            if crate::state::flag(crate::state::FIRST_RUN) {
+                                crate::state::set_flag(crate::state::FIRST_RUN, false);
+                                open_settings("");
+                            }
                         }
                         _ => {}
                     }
@@ -551,11 +562,10 @@ pub fn toggle_mute() {
     }
 }
 pub fn appbar(wp: WPARAM) {
-    if let Some(s) = shell() {
-        if wp.0 as u32 == ABN_FULLSCREENAPP {
+    if let Some(s) = shell()
+        && wp.0 as u32 == ABN_FULLSCREENAPP {
             s.check_fullscreen();
         }
-    }
 }
 pub fn open_settings(page: &str) {
     if let Ok(exe) = std::env::current_exe() {

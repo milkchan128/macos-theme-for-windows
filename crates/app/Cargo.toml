@@ -10,12 +10,19 @@ path = "src/main.rs"
 
 [dependencies]
 kit.workspace = true
+serde_json.workspace = true
 windows-core = "0.101"
 windows = { workspace = true, features = [
   "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock",
-  "Win32_Security", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
+  "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
   "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Shutdown",
   "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Input", "Win32_UI_Input_Ime",
   "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant",
 ] }
+
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[lints]
+workspace = true

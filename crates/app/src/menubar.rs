@@ -123,11 +123,10 @@ impl MenuBar {
             (sig, tw + 18.0, Box::new(move |k| k.text(&s, st, 9.0, (HEIGHT - th) / 2.0, tw + 2.0, Align::Left, false)))
         };
 
-        let left = vec![
-            (Id::Logo, icon(Icon::Logo, 17.0)),
-            (Id::App, text(app.to_string(), Weight::Bold)),
-            (Id::Window, text(t("윈도우", "Window").into(), Weight::Medium)),
-        ];
+        let mut left = vec![(Id::Logo, icon(Icon::Logo, 17.0)), (Id::App, text(app.to_string(), Weight::Bold))];
+        if shell::active_window().is_some() {
+            left.push((Id::Window, text(t("윈도우", "Window").into(), Weight::Medium)));
+        }
         let mut right: Vec<(Id, (String, f32, Paint))> = vec![(Id::Clock, text(clock(cfg), Weight::Medium))];
         right.push((Id::Controls, icon(Icon::Controls, 16.0)));
         if let Some((p, charging)) = status.battery {
@@ -168,7 +167,7 @@ impl MenuBar {
                 }),
             ),
         ));
-        for i in tray.iter().filter(|i| !cfg.tray_hidden.contains(&i.exe)) {
+        for i in tray {
             let img = i.image.clone();
             right.push((
                 Id::Tray(i.hwnd.0 as isize, i.uid),
@@ -264,17 +263,17 @@ impl MenuBar {
         let s = self.monitor.scale;
         let y = self.monitor.rect.top + (HEIGHT * s) as i32 + (3.0 * s) as i32;
         let left = (self.monitor.rect.left + (x * s) as i32, y);
-        let far = (self.monitor.rect.left + ((x + w) * s) as i32, y);
         let open = |items: &[Item], at, a| menu::popup(items, at, a, &self.monitor, &self.theme);
         match id {
-            Id::Tray(h, uid) => shell::tray_click(h, uid, right, double, POINT { x: (left.0 + far.0) / 2, y }),
+            Id::Tray(h, uid) => shell::tray_click(h, uid, right, double, POINT { x: left.0 + (w * s / 2.0) as i32, y }),
             Id::Sound if right => shell::toggle_mute(),
             Id::Logo => {
+                let update = crate::update::staged().is_some();
                 let items = [
                     Item::new(t("이 PC에 관하여", "About This PC")),
                     Item::sep(),
                     Item::new(t("시스템 설정…", "System Settings…")),
-                    Item::new(t("테마 설정…", "Theme Settings…")),
+                    Item::new(if update { t("테마 업데이트 설치…", "Install Theme Update…") } else { t("테마 설정…", "Theme Settings…") }),
                     Item::sep(),
                     Item::new(t("강제 종료…", "Force Quit…")).key("Ctrl+Shift+Esc"),
                     Item::sep(),
@@ -288,7 +287,7 @@ impl MenuBar {
                 match open(&items, left, Anchor::TopLeft) {
                     Some(0) => apps::launch("ms-settings:about", ""),
                     Some(2) => apps::launch("ms-settings:", ""),
-                    Some(3) => shell::open_settings(""),
+                    Some(3) => shell::open_settings(if update { "update" } else { "" }),
                     Some(5) => apps::launch("taskmgr.exe", ""),
                     Some(7) => crate::power::sleep(),
                     Some(8) => crate::power::confirm(crate::power::Action::Restart, &self.monitor, &self.theme),

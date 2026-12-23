@@ -282,7 +282,7 @@ impl Dock {
         let visual = g.container()?;
         visual.SetSize(Vector2 { x: w, y: self.size })?;
         visual.SetAnchorPoint(Vector2 { x: 0.5, y: 1.0 })?;
-        visual.SetCenterPoint(Vector3 { x: w / 2.0, y: self.size, z: 0.0 })?;
+        // 확대는 AnchorPoint(아래 가운데)를 기준으로 일어나므로 CenterPoint는 원점에 둔다.
         let props = g.compositor.CreatePropertySet()?;
         props.InsertScalar(h!("B"), 0.0)?;
         let y = self.view_h() - GAP - PAD;
@@ -366,7 +366,8 @@ impl Dock {
         self.view.show(on);
         self.input.show(on);
         if on && self.autohide {
-            self.tuck(!self.st.borrow().inside);
+            let away = !self.st.borrow().inside;
+            self.tuck(away);
         }
     }
     pub fn raise(&self) {

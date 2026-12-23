@@ -56,8 +56,6 @@ pub enum Anchor {
     Bottom,
     /// 기준점이 메뉴 왼쪽 위 (메뉴 막대)
     TopLeft,
-    /// 기준점이 메뉴 오른쪽 위 (상태 메뉴)
-    TopRight,
 }
 
 struct Popup {
@@ -73,10 +71,6 @@ struct Popup {
 }
 
 thread_local!(static OPEN: Cell<bool> = const { Cell::new(false) });
-/// 메뉴가 떠 있는 동안 메뉴 막대는 활성 앱 이름을 바꾸지 않는다.
-pub fn is_open() -> bool {
-    OPEN.get()
-}
 
 pub fn popup(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Theme) -> Option<usize> {
     if OPEN.replace(true) {
@@ -107,7 +101,6 @@ fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Th
     let (x, y) = match anchor {
         Anchor::Bottom => (at.0 - ww / 2, at.1 - wh + px(SHADOW)),
         Anchor::TopLeft => (at.0 - px(SHADOW), at.1 - px(SHADOW)),
-        Anchor::TopRight => (at.0 - ww + px(SHADOW), at.1 - px(SHADOW)),
     };
     let m = px(6.0) - px(SHADOW);
     let x = x.clamp(mon.rect.left + m, (mon.rect.right - ww - m).max(mon.rect.left + m));
@@ -180,7 +173,6 @@ fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Th
     glass.root.SetCenterPoint(match anchor {
         Anchor::Bottom => Vector3 { x: w / 2.0, y: h, z: 0.0 },
         Anchor::TopLeft => Vector3::default(),
-        Anchor::TopRight => Vector3 { x: w, y: 0.0, z: 0.0 },
     })?;
     motion::appear(&glass.root, 0.94)?;
     unsafe {

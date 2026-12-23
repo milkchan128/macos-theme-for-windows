@@ -50,7 +50,6 @@ pub struct TrayIcon {
     pub hidden: bool,
     /// 그림이 바뀔 때마다 올라가는 번호
     pub revision: u32,
-    pub exe: String,
 }
 
 pub struct Tray {
@@ -108,6 +107,18 @@ impl Tray {
             let _ = SetWindowPos(self.window.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
+    /// 탐색기가 자기 트레이를 앞으로 올렸으면 되돌린다. 바로잡았으면 true.
+    pub fn keep_front(&self) -> bool {
+        let front = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.unwrap_or_default();
+        let lost = front != self.window.hwnd;
+        if lost {
+            for h in crate::taskbar::native() {
+                let _ = unsafe { SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+            }
+            self.raise();
+        }
+        lost
+    }
     /// 이미 실행 중인 앱에 아이콘을 다시 등록하라고 알린다.
     pub fn announce(&self) {
         unsafe {
@@ -155,7 +166,6 @@ impl Tray {
                             version: 0,
                             hidden: false,
                             revision: 0,
-                            exe,
                         });
                         icons.len() - 1
                     }
@@ -269,13 +279,12 @@ impl Handler for Tray {
             }
         }
         // 작업 표시줄에 묻는 나머지 메시지는 탐색기가 답하게 한다.
-        if msg == WM_COPYDATA || msg >= WM_USER {
-            if let Some(real) = crate::taskbar::native().first() {
+        if (msg == WM_COPYDATA || msg >= WM_USER)
+            && let Some(real) = crate::taskbar::native().first() {
                 let mut r = 0usize;
                 unsafe { SendMessageTimeoutW(*real, msg, wp, lp, SMTO_ABORTIFHUNG, 1000, Some(&mut r)) };
                 return Some(LRESULT(r as isize));
             }
-        }
         None
     }
 }

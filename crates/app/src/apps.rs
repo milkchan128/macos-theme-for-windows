@@ -17,8 +17,6 @@ use kit::windows::Win32::UI::WindowsAndMessaging::*;
 use kit::windows::core::*;
 use std::path::{Path, PathBuf};
 
-pub const TRASH: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
-
 /// 앱을 구별하는 값. 앱 ID가 있으면 그것을, 없으면 실행 파일 경로를 비교한다.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Identity {
@@ -245,8 +243,8 @@ pub fn bitmap_pixels(bmp: HBITMAP) -> Option<Pixels> {
             return None;
         }
         // 알파가 전혀 없는 옛 아이콘은 불투명으로 취급한다.
-        if data.chunks_exact(4).all(|p| p[3] == 0) {
-            data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        if data.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+            data.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
         }
         Some(Pixels { data, w: w as u32, h: h as u32 })
     }
@@ -275,7 +273,7 @@ pub struct Shape {
 pub fn shape(p: &Pixels) -> Option<Shape> {
     let (mut l, mut t, mut r, mut b) = (p.w, p.h, 0, 0);
     let (mut solid, mut sum, mut weight) = (0u32, 0f32, 0f32);
-    for (i, c) in p.data.chunks_exact(4).enumerate() {
+    for (i, c) in p.data.as_chunks::<4>().0.iter().enumerate() {
         if c[3] < 24 {
             continue;
         }

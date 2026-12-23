@@ -13,7 +13,7 @@ pub fn native() -> Vec<HWND> {
             if h.is_invalid() {
                 break;
             }
-            if crate::apps::class_name(h) != "" && !is_ours(h) {
+            if !crate::apps::class_name(h).is_empty() && !is_ours(h) {
                 v.push(h);
             }
             after = Some(h);
@@ -38,11 +38,10 @@ pub fn autohide() -> bool {
 /// 자동 숨김으로 예약 공간을 없앤 뒤 창 자체를 투명하게 만들고 숨긴다.
 pub fn hide() {
     let bars = native();
-    if let Some(main) = bars.first() {
-        if state(*main, ABM_GETSTATE, 0) as u32 & ABS_AUTOHIDE == 0 {
+    if let Some(main) = bars.first()
+        && state(*main, ABM_GETSTATE, 0) as u32 & ABS_AUTOHIDE == 0 {
             state(*main, ABM_SETSTATE, ABS_AUTOHIDE as isize);
         }
-    }
     for h in bars {
         hide_one(h);
     }
@@ -69,6 +68,19 @@ pub fn restore(autohide: bool) {
     }
 }
 
+/// 앱 바 등록은 중간에서 넘겨주면 탐색기가 받아 주지 않는다. 부르는 동안만 우리 트레이 창을 맨 뒤로 보낸다.
+fn appbar(msg: u32, d: &mut APPBARDATA) {
+    let ours = unsafe { FindWindowW(w!("Shell_TrayWnd"), &HSTRING::from(crate::tray::TITLE)) }.ok();
+    let order = |after: HWND| {
+        if let Some(h) = ours {
+            let _ = unsafe { SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+        }
+    };
+    order(HWND_BOTTOM);
+    unsafe { SHAppBarMessage(msg, d) };
+    order(HWND_TOPMOST);
+}
+
 /// 최대화한 창이 침범하지 않도록 화면 가장자리를 예약하는 앱 바.
 pub struct Reserve {
     hwnd: HWND,
@@ -77,7 +89,7 @@ pub const WM_APPBAR: u32 = WM_APP + 40;
 impl Reserve {
     pub fn new(hwnd: HWND) -> Self {
         let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: WM_APPBAR, ..Default::default() };
-        unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+        appbar(ABM_NEW, &mut d);
         Self { hwnd }
     }
     /// `edge`는 `ABE_TOP` 또는 `ABE_BOTTOM`. 높이는 픽셀.
@@ -88,20 +100,18 @@ impl Reserve {
         } else {
             d.rc.top = d.rc.bottom - height;
         }
-        unsafe {
-            SHAppBarMessage(ABM_QUERYPOS, &mut d);
-            if edge == ABE_TOP {
-                d.rc.bottom = d.rc.top + height;
-            } else {
-                d.rc.top = d.rc.bottom - height;
-            }
-            SHAppBarMessage(ABM_SETPOS, &mut d);
+        appbar(ABM_QUERYPOS, &mut d);
+        if edge == ABE_TOP {
+            d.rc.bottom = d.rc.top + height;
+        } else {
+            d.rc.top = d.rc.bottom - height;
         }
+        appbar(ABM_SETPOS, &mut d);
     }
 }
 impl Drop for Reserve {
     fn drop(&mut self) {
         let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut d) };
+        appbar(ABM_REMOVE, &mut d);
     }
 }
