@@ -580,7 +580,19 @@ impl Dock {
                     items.push(Item::new(t("가리기", "Hide")));
                     items.push(Item::new(t("종료", "Quit")));
                 }
-                let Some(i) = open(&items) else { return };
+                // 신호등 단추를 입힐 수 있는 앱에만 끄고 켜는 항목을 보여 준다.
+                let cfg = shell::config();
+                let exe = e.id.exe.clone().filter(|x| n > 0 && cfg.titlebars && crate::policy::verified() && !crate::policy::blocked_by_name(x, &[]));
+                if let Some(x) = &exe {
+                    items.insert(n + 3, Item::new(t("신호등 단추 사용", "Use Traffic Light Buttons")).check(!crate::policy::blocked_by_name(x, &cfg.titlebar_exclude)));
+                }
+                let Some(mut i) = open(&items) else { return };
+                if let Some(x) = &exe {
+                    if i == n + 3 {
+                        return shell::toggle_titlebar(x);
+                    }
+                    i -= (i > n + 3) as usize;
+                }
                 let sep = (n > 0) as usize;
                 match i {
                     i if i < n => apps::activate(e.windows[i]),

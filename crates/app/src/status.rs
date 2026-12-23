@@ -14,14 +14,15 @@ use kit::windows::Win32::UI::WindowsAndMessaging::*;
 use kit::windows::core::*;
 use std::cell::RefCell;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Net {
+    #[default]
     Off,
     Wifi,
     Wired,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Status {
     /// (퍼센트, 충전 중)
     pub battery: Option<(u8, bool)>,
@@ -133,6 +134,14 @@ impl Monitoring {
             unsafe {
                 let v = e.GetMasterVolumeLevelScalar().unwrap_or(0.5) + if up { 0.04 } else { -0.04 };
                 let _ = e.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null());
+            }
+        }
+    }
+    pub fn set_volume(&self, v: f32) {
+        if let Some(e) = &*self.endpoint.borrow() {
+            unsafe {
+                let _ = e.SetMasterVolumeLevelScalar(v.clamp(0.0, 1.0), std::ptr::null());
+                let _ = e.SetMute(v <= 0.0, std::ptr::null());
             }
         }
     }

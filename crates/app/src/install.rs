@@ -1,5 +1,6 @@
 //! 관리자 권한이 필요한 설치·제거·업데이트 작업.
 use crate::fonts;
+use crate::frames::{DLL, NAMED, named};
 use kit::paths::{APP_ID, PUBLISHER, install_dir, local_dir, machine_dir, start_menu, system_tool};
 use kit::windows::Win32::Foundation::*;
 use kit::windows::Win32::Security::Authorization::ConvertSidToStringSidW;
@@ -69,11 +70,30 @@ fn unpack(setup: &[u8], progress: &dyn Fn(u32, u32)) -> Res {
     for (i, (name, data)) in files.iter().enumerate() {
         let to = dir.join(name);
         replace(&to, data)?;
-        fonts::remove_later(&to.with_extension("old"));
+        if name != DLL {
+            fonts::remove_later(&to.with_extension("old"));
+        }
         progress(5 + 35 * (i as u32 + 1) / n, 1);
     }
+    name_dll()?;
     // 실행 파일은 마지막에 바꿔, 중간에 끊겨도 이전 버전이 그대로 동작하게 한다.
     replace(&exe(), archive::executable(setup))
+}
+
+/// 지금 DLL의 사본을 내용에 맞는 이름으로 두고, 다른 버전의 사본은 치운다.
+fn name_dll() -> Res {
+    let dir = install_dir();
+    let Some(now) = named(&dir) else { return Ok(()) };
+    if !now.exists() {
+        std::fs::copy(dir.join(DLL), &now).map_err(text)?;
+    }
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(NAMED) && name.ends_with(".dll") && e.path() != now {
+            fonts::remove_later(&e.path());
+        }
+    }
+    Ok(())
 }
 
 fn escape(s: &str) -> String {
@@ -241,13 +261,20 @@ fn register_with_new() {
 pub fn apply_update() -> i32 {
     let run = || -> Res<String> {
         if local_dir().join("update").join("rollback").exists() {
-            let old = exe().with_extension("old");
-            let data = std::fs::read(&old).map_err(|_| "이전 버전이 없습니다".to_string())?;
-            let broken = exe().with_extension("bad");
-            let _ = std::fs::remove_file(&broken);
-            std::fs::rename(exe(), &broken).map_err(text)?;
-            std::fs::write(exe(), data).map_err(text)?;
-            fonts::remove_later(&broken);
+            for (i, file) in [exe(), install_dir().join(DLL)].into_iter().enumerate() {
+                let data = match std::fs::read(file.with_extension("old")) {
+                    Ok(d) => d,
+                    // DLL은 두 버전이 같으면 이전 파일이 없다.
+                    Err(_) if i > 0 => continue,
+                    Err(_) => return Err("이전 버전이 없습니다".into()),
+                };
+                let broken = file.with_extension("bad");
+                let _ = std::fs::remove_file(&broken);
+                std::fs::rename(&file, &broken).map_err(text)?;
+                std::fs::write(&file, data).map_err(text)?;
+                fonts::remove_later(&broken);
+            }
+            name_dll()?;
             register_with_new();
             return Ok("rollback".into());
         }

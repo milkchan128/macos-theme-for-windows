@@ -68,20 +68,26 @@ struct Popup {
     current: Cell<Option<usize>>,
     result: Cell<Option<usize>>,
     done: Cell<bool>,
+    /// 마우스가 메뉴와 이 영역을 모두 벗어나면 닫는다.
+    keep: Option<RECT>,
 }
 
 thread_local!(static OPEN: Cell<bool> = const { Cell::new(false) });
 
 pub fn popup(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Theme) -> Option<usize> {
+    popup_near(items, at, anchor, mon, theme, None)
+}
+/// 마우스를 올려서 연 메뉴. `keep`은 메뉴를 연 자리다.
+pub fn popup_near(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Theme, keep: Option<RECT>) -> Option<usize> {
     if OPEN.replace(true) {
         return None;
     }
-    let r = run(items, at, anchor, mon, theme).log("메뉴").flatten();
+    let r = run(items, at, anchor, mon, theme, keep).log("메뉴").flatten();
     OPEN.set(false);
     r
 }
 
-fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Theme) -> Result<Option<usize>> {
+fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Theme, keep: Option<RECT>) -> Result<Option<usize>> {
     let s = mon.scale;
     let st = style(13.0, Weight::Regular, theme.text());
     let on = |c| style(13.0, Weight::Regular, c);
@@ -168,6 +174,7 @@ fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Th
         current: Cell::new(None),
         result: Cell::new(None),
         done: Cell::new(false),
+        keep,
     });
     popup.window.root.Children()?.InsertAtTop(&glass.root)?;
     glass.root.SetCenterPoint(match anchor {
@@ -177,7 +184,10 @@ fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Th
     motion::appear(&glass.root, 0.94)?;
     unsafe {
         let _ = ShowWindow(popup.window.hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(popup.window.hwnd);
+        crate::apps::front(popup.window.hwnd);
+        if keep.is_some() {
+            SetTimer(Some(popup.window.hwnd), 1, 200, None);
+        }
         let mut msg = MSG::default();
         while !popup.done.get() && GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -239,8 +249,16 @@ impl Popup {
     }
 }
 impl Handler for Popup {
-    fn message(&self, _: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    fn message(&self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_TIMER => {
+                let (mut p, mut r) = (POINT::default(), RECT::default());
+                let _ = unsafe { GetCursorPos(&mut p).and_then(|_| GetWindowRect(hwnd, &mut r)) };
+                let inside = |r: &RECT| p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+                if !inside(&r) && !self.keep.as_ref().is_some_and(inside) {
+                    self.finish(None);
+                }
+            }
             WM_MOUSEMOVE => self.select(self.at(lp)),
             WM_LBUTTONUP | WM_RBUTTONUP => {
                 if let Some(i) = self.at(lp) {

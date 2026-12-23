@@ -2,18 +2,23 @@
 #![windows_subsystem = "windows"]
 
 mod apps;
+mod banner;
 mod dock;
 mod fonts;
+mod frames;
 mod install;
 mod menu;
 mod menubar;
 mod monitor;
+mod panel;
+mod policy;
 mod power;
 mod settings;
 mod setup;
 mod shell;
 mod state;
 mod status;
+mod system;
 mod taskbar;
 mod tray;
 mod ui;
@@ -51,6 +56,7 @@ fn main() {
         Some("--shell") => shell::run(),
         Some("--restore") => {
             taskbar::restore(state::original_autohide());
+            frames::release();
             0
         }
         Some("--autostart") => watchdog::run(true),

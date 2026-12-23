@@ -68,7 +68,7 @@ pub fn pid(hwnd: HWND) -> u32 {
     p
 }
 
-fn process(pid: u32) -> (Option<String>, Option<String>) {
+pub fn process(pid: u32) -> (Option<String>, Option<String>) {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return (None, None) };
         let mut b = [0u16; 1024];
@@ -160,7 +160,17 @@ pub fn activate(hwnd: HWND) {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
-        let _ = SetForegroundWindow(hwnd);
+    }
+    front(hwnd);
+}
+/// 창을 맨 앞으로 가져온다. Windows는 마지막 입력을 받은 프로세스에만 허락하므로, 거절당하면 빈 입력을 한 번 보내고 다시 부탁한다.
+pub fn front(hwnd: HWND) {
+    use kit::windows::Win32::UI::Input::KeyboardAndMouse::*;
+    unsafe {
+        if !SetForegroundWindow(hwnd).as_bool() {
+            SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(hwnd);
+        }
     }
 }
 

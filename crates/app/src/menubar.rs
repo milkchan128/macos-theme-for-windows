@@ -2,6 +2,7 @@
 use crate::apps;
 use crate::menu::{self, Anchor, Item};
 use crate::monitor::Monitor;
+use crate::panel;
 use crate::shell;
 use crate::status::Net;
 use crate::tray::TrayIcon;
@@ -344,10 +345,9 @@ impl MenuBar {
                     }
                 }
             }
-            // 제어 센터와 알림 센터는 다음 버전에서 자체 패널로 바뀐다. 그전까지는 Windows 패널을 연다.
-            Id::Clock => apps::launch("ms-actioncenter:", ""),
+            Id::Clock => panel::toggle(panel::Kind::Notes, &self.monitor, &self.theme),
             Id::Input => crate::power::keys(&[VK_HANGUL]),
-            Id::Controls | Id::Sound | Id::Net | Id::Battery => apps::launch("ms-actioncenter:controlcenter/&showFooter=true", ""),
+            Id::Controls | Id::Sound | Id::Net | Id::Battery => panel::toggle(panel::Kind::Controls, &self.monitor, &self.theme),
         }
         self.set_hover(None).log("메뉴 막대");
     }

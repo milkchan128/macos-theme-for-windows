@@ -71,6 +71,7 @@ fn stop(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
     taskbar::restore(state::original_autohide());
+    crate::frames::release();
 }
 
 pub fn run(autostart: bool) -> i32 {
@@ -146,6 +147,7 @@ pub fn run(autostart: bool) -> i32 {
                 }
                 kit::log(&format!("셸이 비정상 종료했습니다: {status}"));
                 taskbar::restore(state::original_autohide());
+                crate::frames::release();
                 crashes.retain(|t| t.elapsed() < Duration::from_secs(120));
                 crashes.push(Instant::now());
                 if crashes.len() < 3 {

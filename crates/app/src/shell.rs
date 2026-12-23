@@ -1,6 +1,7 @@
 //! 셸 프로세스의 중심. 창 이벤트를 모아 Dock과 메뉴 막대에 전달한다.
 use crate::apps::{self, Identity};
 use crate::dock::Dock;
+use crate::frames::Frames;
 use crate::menubar::MenuBar;
 use crate::monitor::Monitor;
 use crate::status::{Monitoring, Status};
@@ -26,6 +27,10 @@ pub const WM_RELOAD: u32 = WM_APP + 1;
 /// 정상 종료 요청. 작업 표시줄을 되돌리고 끝낸다.
 pub const WM_STOP: u32 = WM_APP + 2;
 pub const WM_STATUS: u32 = WM_APP + 3;
+/// 열려 있는 패널이 보여 줄 상태가 바뀌었다.
+pub const WM_PANEL: u32 = WM_APP + 4;
+/// 제목 표시줄 DLL의 응답. wParam은 창, lParam은 붙음(1)·떨어짐(0)
+pub const WM_FRAME: u32 = WM_APP + 5;
 
 const T_SYNC: usize = 1;
 const T_CLOCK: usize = 2;
@@ -33,6 +38,7 @@ const T_REBUILD: usize = 3;
 const T_INPUT: usize = 4;
 const T_GUARD: usize = 5;
 const T_QUIET: usize = 6;
+pub const T_FRAMES: usize = 7;
 
 /// Dock 한 칸에 해당하는 앱.
 #[derive(Clone)]
@@ -70,6 +76,7 @@ struct Shell {
     covered: RefCell<Vec<bool>>,
     taskbar_created: u32,
     quiet: Cell<bool>,
+    frames: RefCell<Option<Frames>>,
 }
 
 thread_local!(static SHELL: RefCell<Option<Rc<Shell>>> = const { RefCell::new(None) });
@@ -126,6 +133,7 @@ pub fn run() -> i32 {
         covered: Default::default(),
         taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
         quiet: Cell::new(false),
+        frames: RefCell::new(None),
     });
     SHELL.set(Some(s.clone()));
     s.first_pins();
@@ -141,6 +149,8 @@ pub fn run() -> i32 {
         let _ = unsafe { UnhookWinEvent(h) };
     }
     s.reserves.borrow_mut().clear();
+    s.frames.take();
+    crate::frames::release();
     taskbar::restore(crate::state::original_autohide());
     kit::log("셸 종료");
     0
@@ -168,6 +178,14 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, ev: u32, hwnd: HWND, object: i
     unsafe {
         if ev != EVENT_OBJECT_DESTROY && GetAncestor(hwnd, GA_ROOT) != hwnd {
             return;
+        }
+        match (ev, &*s.frames.borrow()) {
+            (EVENT_OBJECT_DESTROY, Some(f)) => f.gone(hwnd),
+            (EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MINIMIZEEND, Some(f)) => f.consider(hwnd),
+            _ => {}
+        }
+        if matches!(ev, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED) && s.cfg.borrow().banners_top {
+            crate::banner::consider(hwnd);
         }
         if ev == EVENT_OBJECT_SHOW {
             let class = apps::class_name(hwnd);
@@ -199,6 +217,9 @@ impl Shell {
     fn rebuild(&self) {
         let cfg = self.cfg.borrow().clone();
         motion::refresh(cfg.reduce_motion);
+        if !cfg.banners_top {
+            crate::banner::stop();
+        }
         self.theme.set(Theme::load(&cfg));
         let theme = self.theme.get();
         self.reserves.borrow_mut().clear();
@@ -226,6 +247,24 @@ impl Shell {
         self.monitors.replace(monitors);
         self.entries.borrow_mut().clear();
         self.sync(true);
+        crate::panel::rebuild(&theme);
+        self.dress(&cfg, theme.dark);
+    }
+
+    /// 제목 표시줄 설정이 바뀐 만큼만 반영한다.
+    fn dress(&self, cfg: &Config, dark: bool) {
+        let mut f = self.frames.borrow_mut();
+        if f.as_ref().is_some_and(|f| f.same(cfg)) {
+            f.as_mut().unwrap().recolor(dark);
+            return;
+        }
+        if f.take().is_some() {
+            crate::frames::release();
+        }
+        *f = Frames::start(cfg, dark);
+        if let Some(f) = &*f {
+            f.all();
+        }
     }
 
     fn name_of(&self, launch: &str) -> String {
@@ -369,6 +408,12 @@ impl Shell {
                             self.update_bars();
                         }
                         T_QUIET => self.quiet.set(false),
+                        T_FRAMES => {
+                            let _ = KillTimer(Some(hwnd), T_FRAMES);
+                            if let Some(f) = &*self.frames.borrow() {
+                                f.retry();
+                            }
+                        }
                         T_GUARD => {
                             // 시작 직후 탐색기가 작업 표시줄을 다시 띄우는 경우를 한 번 더 막는다.
                             let _ = KillTimer(Some(hwnd), T_GUARD);
@@ -401,10 +446,14 @@ impl Shell {
                     if *self.status.borrow() != s {
                         self.status.replace(s);
                         self.update_bars();
+                        crate::panel::refresh();
                     }
                 }
                 WM_POWERBROADCAST => {
                     motion::refresh(self.cfg.borrow().reduce_motion);
+                    if Theme::load(&self.cfg.borrow()) != self.theme.get() {
+                        SetTimer(Some(hwnd), T_REBUILD, 150, None);
+                    }
                     self.status.replace(self.monitoring.read());
                     self.update_bars();
                     self.arm_clock();
@@ -424,6 +473,20 @@ impl Shell {
                     }
                     return None;
                 }
+                WM_FRAME => {
+                    if let Some(f) = &*self.frames.borrow() {
+                        let w = HWND(wp.0 as _);
+                        match lp.0 {
+                            0 => f.gone(w),
+                            1 => f.done(w),
+                            _ => {}
+                        }
+                    }
+                    if lp.0 == 2 {
+                        arrange_menu(HWND(wp.0 as _), &self.theme.get());
+                    }
+                }
+                WM_PANEL => crate::panel::refresh(),
                 WM_RELOAD => self.reload(),
                 WM_STOP | WM_CLOSE => PostQuitMessage(0),
                 // 로그아웃 때 작업 표시줄 설정을 원래대로 남겨 둔다.
@@ -481,6 +544,17 @@ pub fn pin(e: &Entry) {
     let p = Pin { launch: e.launch.clone(), args: e.args.clone(), aumid: e.id.aumid.clone() };
     edit_pins(|v| v.push(p));
 }
+/// 이 앱의 신호등 단추를 켜거나 끈다.
+pub fn toggle_titlebar(exe: &str) {
+    let name = std::path::Path::new(exe).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    edit(|c| {
+        let n = c.titlebar_exclude.len();
+        c.titlebar_exclude.retain(|x| !x.eq_ignore_ascii_case(&name));
+        if c.titlebar_exclude.len() == n {
+            c.titlebar_exclude.push(name);
+        }
+    });
+}
 pub fn unpin(k: &str) {
     edit_pins(|v| v.retain(|p| pin_key(p) != k));
 }
@@ -536,13 +610,61 @@ pub fn active_window() -> Option<HWND> {
     apps::is_app_window(w).then_some(w)
 }
 pub fn half(w: HWND, left: bool) {
-    use kit::windows::Win32::Graphics::Gdi::*;
+    let x = if left { 0.0 } else { 0.5 };
+    place(w, (x, 0.0, x + 0.5, 1.0));
+}
+/// 작업 영역에서 차지할 비율(왼쪽, 위, 오른쪽, 아래)대로 창을 놓는다.
+fn place(w: HWND, at: (f32, f32, f32, f32)) {
+    use kit::windows::Win32::Graphics::{Dwm::*, Gdi::*};
     let Some(m) = Monitor::from(unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) }) else { return };
-    let half = (m.work.right - m.work.left) / 2;
+    let (ww, wh) = ((m.work.right - m.work.left) as f32, (m.work.bottom - m.work.top) as f32);
+    let x = |v: f32| m.work.left + (v * ww).round() as i32;
+    let y = |v: f32| m.work.top + (v * wh).round() as i32;
     unsafe {
         let _ = ShowWindow(w, SW_RESTORE);
-        let _ = SetWindowPos(w, None, m.work.left + if left { 0 } else { half }, m.work.top, half, m.work.bottom - m.work.top, SWP_NOZORDER | SWP_ASYNCWINDOWPOS);
+        // 창 크기에는 보이지 않는 테두리가 들어 있으므로 그만큼 넓혀야 화면 끝에 붙는다.
+        let (mut o, mut i) = (RECT::default(), RECT::default());
+        let _ = GetWindowRect(w, &mut o);
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut i).cast(), size_of::<RECT>() as u32).is_err() {
+            i = o;
+        }
+        let (l, t) = (x(at.0) - (i.left - o.left), y(at.1) - (i.top - o.top));
+        let (r, b) = (x(at.2) + (o.right - i.right), y(at.3) + (o.bottom - i.bottom));
+        let _ = SetWindowPos(w, None, l, t, r - l, b - t, SWP_NOZORDER | SWP_ASYNCWINDOWPOS);
     }
+}
+/// 초록 단추에 마우스를 올렸을 때 뜨는 창 배치 메뉴
+fn arrange_menu(w: HWND, theme: &Theme) {
+    use crate::menu::{Anchor, Item, popup_near};
+    use kit::i18n::t;
+    use kit::windows::Win32::Graphics::Gdi::*;
+    let mut p = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut p) };
+    let Some(m) = Monitor::from(unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) }) else { return };
+    let zoomed = unsafe { IsZoomed(w) }.as_bool();
+    let items = [
+        Item::new(t("왼쪽 절반", "Left Half")),
+        Item::new(t("오른쪽 절반", "Right Half")),
+        Item::new(t("위쪽 절반", "Top Half")),
+        Item::new(t("아래쪽 절반", "Bottom Half")),
+        Item::sep(),
+        Item::new(if zoomed { t("이전 크기로", "Restore") } else { t("채우기", "Fill") }),
+        Item::new(t("가운데", "Center")),
+    ];
+    let (gap, pad) = ((14.0 * m.scale) as i32, (12.0 * m.scale) as i32);
+    let keep = RECT { left: p.x - pad, top: p.y - pad, right: p.x + pad, bottom: p.y + gap + pad };
+    match popup_near(&items, (p.x - gap, p.y + gap), Anchor::TopLeft, &m, theme, Some(keep)) {
+        Some(0) => place(w, (0.0, 0.0, 0.5, 1.0)),
+        Some(1) => place(w, (0.5, 0.0, 1.0, 1.0)),
+        Some(2) => place(w, (0.0, 0.0, 1.0, 0.5)),
+        Some(3) => place(w, (0.0, 0.5, 1.0, 1.0)),
+        Some(5) => {
+            let _ = unsafe { ShowWindowAsync(w, if zoomed { SW_RESTORE } else { SW_MAXIMIZE }) };
+        }
+        Some(6) => place(w, (0.18, 0.1, 0.82, 0.9)),
+        _ => return,
+    }
+    apps::activate(w);
 }
 pub fn tray_click(hwnd: isize, uid: u32, right: bool, double: bool, at: POINT) {
     let Some(s) = shell() else { return };
@@ -555,6 +677,17 @@ pub fn nudge_volume(up: bool) {
     if let Some(s) = shell() {
         s.monitoring.nudge_volume(up);
     }
+}
+pub fn set_volume(v: f32) {
+    if let Some(s) = shell() {
+        s.monitoring.set_volume(v);
+    }
+}
+pub fn status() -> Status {
+    shell().map(|s| s.status.borrow().clone()).unwrap_or_default()
+}
+pub fn hub() -> Option<HWND> {
+    shell().map(|s| s.hub.hwnd)
 }
 pub fn toggle_mute() {
     if let Some(s) = shell() {

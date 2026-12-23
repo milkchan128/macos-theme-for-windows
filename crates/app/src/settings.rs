@@ -1,6 +1,6 @@
 //! 설정 앱. 셸과 다른 프로세스로 떠서, 닫으면 메모리를 모두 돌려준다.
 use crate::ui::{Page, Tail, Ui, action, row};
-use crate::{fonts, install, shell, state, update, watchdog};
+use crate::{fonts, install, policy, shell, state, update, watchdog};
 use kit::config::{Accent, Appearance, Config};
 use kit::gfx::{Rgba, rect};
 use kit::i18n::t;
@@ -22,12 +22,13 @@ const WM_PAGE: u32 = WM_APP + 30;
 /// 뒤에서 돌던 작업의 상태가 바뀌었다.
 const WM_REFRESH: u32 = WM_APP + 31;
 
-fn pages() -> [(&'static str, Icon, u32, &'static str); 7] {
+fn pages() -> [(&'static str, Icon, u32, &'static str); 8] {
     [
         ("general", Icon::Gear, 0x8E8E93, t("일반", "General")),
         ("appearance", Icon::Palette, 0x5E5CE6, t("모양", "Appearance")),
         ("dock", Icon::Dock, 0x0A7AFF, "Dock"),
         ("menubar", Icon::MenuBar, 0x32ADE6, t("메뉴 막대", "Menu Bar")),
+        ("windows", Icon::Window, 0xFF9F0A, t("윈도우", "Windows")),
         ("fonts", Icon::Text, 0xF0603A, t("글꼴", "Fonts")),
         ("update", Icon::Update, 0x34C759, t("소프트웨어 업데이트", "Software Update")),
         ("about", Icon::Info, 0x7D7D82, t("정보", "About")),
@@ -117,8 +118,9 @@ fn show(ui: &Rc<Ui>, slide: bool) {
             1 => appearance(&mut p, &c),
             2 => dock(&mut p, &c),
             3 => menubar(&mut p, &c),
-            4 => font_page(&mut p),
-            5 => update_page(&mut p, &c),
+            4 => windows(&mut p, &c),
+            5 => font_page(&mut p),
+            6 => update_page(&mut p, &c),
             _ => about(&mut p),
         }
     };
@@ -287,8 +289,73 @@ fn menubar(p: &mut Page, c: &Config) -> Result<()> {
         row(t("초 표시", "Show Seconds"), flip(c.menubar_seconds, |c, v| c.menubar_seconds = v))
             .note(t("매초 화면을 갱신하므로 전력을 조금 더 씁니다.", "Updates every second and uses slightly more power.")),
         row(t("배터리 잔량 표시", "Show Battery Percentage"), flip(c.menubar_battery_percent, |c, v| c.menubar_battery_percent = v)),
+        row(t("알림을 오른쪽 위에 표시", "Show Notifications at Top Right"), flip(c.banners_top, |c, v| c.banners_top = v)),
     ])?;
     p.note(t("시계는 PC의 시간대와 관계없이 한국 시간으로 표시됩니다.", "The clock always shows Korean time, whatever time zone your PC uses."))
+}
+
+fn windows(p: &mut Page, c: &Config) -> Result<()> {
+    let r = row(t("신호등 단추", "Traffic Light Buttons"), if policy::verified() { flip(c.titlebars, |c, v| c.titlebars = v) } else { Tail::Value(t("지원하지 않는 Windows 버전", "Unsupported Windows version").into()) });
+    let e = if policy::verified() { flip(c.explorer, |c, v| c.explorer = v) } else { Tail::Value(t("지원하지 않는 Windows 버전", "Unsupported Windows version").into()) };
+    p.group(vec![r.note(t(
+        "Windows 기본 제목 표시줄을 쓰는 앱에 적용됩니다. 게임, 백신, 금융 보안 프로그램에는 적용하지 않습니다.",
+        "Applies to apps that use the standard Windows title bar. Games, antivirus and banking security software are left alone.",
+    )), row(t("파일 탐색기 꾸미기", "Style File Explorer"), e)])?;
+    p.heading(t("적용하지 않을 앱", "Excluded Apps"))?;
+    let mut rows: Vec<_> = c
+        .titlebar_exclude
+        .iter()
+        .take(6)
+        .map(|x| {
+            let name = x.clone();
+            row(
+                x,
+                Tail::Button(
+                    t("빼기", "Remove").into(),
+                    action(move |ui, _| {
+                        edit(|c| c.titlebar_exclude.retain(|n| *n != name));
+                        show(ui, false);
+                    }),
+                ),
+            )
+        })
+        .collect();
+    rows.push(row(
+        if rows.is_empty() { t("추가한 앱이 없습니다", "No apps added") } else { t("다른 앱", "Another app") },
+        Tail::Button(
+            t("앱 추가…", "Add App…").into(),
+            action(|ui, _| {
+                if let Some(f) = pick_exe(ui.window.hwnd) {
+                    edit(|c| {
+                        if !c.titlebar_exclude.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
+                            c.titlebar_exclude.push(f);
+                        }
+                    });
+                }
+                show(ui, false);
+            }),
+        ),
+    ));
+    p.group(rows)?;
+    p.note(t(
+        "안티치트가 실행되는 게임을 하는 동안에는 새로 연 창에도 적용하지 않습니다. Dock에서 앱을 오른쪽 단추로 눌러 끌 수도 있습니다.",
+        "While a game with anti-cheat is running, newly opened windows are left alone too. You can also right-click an app in the Dock.",
+    ))
+}
+fn pick_exe(owner: HWND) -> Option<String> {
+    use kit::windows::Win32::System::Com::*;
+    use kit::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use kit::windows::Win32::UI::Shell::*;
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let name = HSTRING::from(t("프로그램", "Programs"));
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.exe") }]).ok()?;
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        std::path::Path::new(&s?).file_name().map(|n| n.to_string_lossy().into_owned())
+    }
 }
 
 struct FontState {
