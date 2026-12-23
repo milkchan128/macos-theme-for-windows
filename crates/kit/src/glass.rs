@@ -46,7 +46,7 @@ impl Glass {
             Ok(())
         };
         let mut tint = theme.glass();
-        if crate::theme::transparency_on() {
+        if theme.clear {
             add(&c.CreateHostBackdropBrush()?.cast()?)?;
         } else {
             tint.3 = 1.0;

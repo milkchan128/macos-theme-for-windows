@@ -16,6 +16,8 @@ pub struct Theme {
     /// 0은 완전 투명, 1은 완전히 물든 유리.
     pub tint: f32,
     pub accent: Rgba,
+    /// 뒤 배경을 흐려 비출 수 있는지. 아니면 유리 대신 불투명한 색을 쓴다.
+    pub clear: bool,
 }
 
 impl Theme {
@@ -25,7 +27,7 @@ impl Theme {
             Appearance::Dark => true,
             Appearance::Auto => system_dark(),
         };
-        Self { dark, tint: c.glass_tint.clamp(0.0, 1.0), accent: c.accent.color(dark) }
+        Self { dark, tint: c.glass_tint.clamp(0.0, 1.0), accent: c.accent.color(dark), clear: transparency_on() }
     }
     fn pick(&self, light: Rgba, dark: Rgba) -> Rgba {
         if self.dark { dark } else { light }
@@ -60,7 +62,7 @@ impl Theme {
 pub fn system_dark() -> bool {
     crate::reg::user_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("AppsUseLightTheme")) == Some(0)
 }
-/// "투명 효과"를 끈 PC에서는 뒤 배경 흐림 대신 불투명한 색을 쓴다.
-pub fn transparency_on() -> bool {
-    crate::reg::user_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("EnableTransparency")) != Some(0)
+/// "투명 효과"를 껐거나, 배터리 절약 모드이거나, GPU가 없으면 Windows가 배경 흐림을 회색으로 바꿔 버린다.
+fn transparency_on() -> bool {
+    !crate::motion::saving() && !crate::gfx::gfx().software && crate::reg::user_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("EnableTransparency")) != Some(0)
 }

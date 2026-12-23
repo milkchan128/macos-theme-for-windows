@@ -23,6 +23,20 @@ pub enum Icon {
     ChevronRight,
     Search,
     Warning,
+    Window,
+    Bluetooth,
+    Moon,
+    Sun,
+    Capture,
+    Lock,
+    Project,
+    Play,
+    Pause,
+    Previous,
+    Next,
+    Close,
+    Music,
+    ChevronLeft,
 }
 
 impl Icon {
@@ -98,6 +112,28 @@ impl Icon {
             Self::Check => line(r#"<path d="M5.5 12.5l4.3 4.3 8.7-9.3"/>"#),
             Self::ChevronRight => line(r#"<path d="M9.5 6l6 6-6 6"/>"#),
             Self::Search => line(r#"<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>"#),
+            Self::Window => format!(
+                "{}{}",
+                line(r#"<rect x="3" y="4.500" width="18" height="15" rx="3"/><path d="M3 10h18"/>"#),
+                solid(r#"<circle cx="6.500" cy="7.300" r="1"/><circle cx="9.700" cy="7.300" r="1"/><circle cx="12.900" cy="7.300" r="1"/>"#)
+            ),
+            Self::Bluetooth => line(r#"<path d="M7 8l10 8-5 4.500V3.500L17 8 7 16"/>"#),
+            Self::Moon => solid(r#"<path d="M20 14.300A8.600 8.600 0 0 1 9.700 4a.7.7 0 0 0-1-.8A9.400 9.400 0 1 0 20.800 15.300a.7.7 0 0 0-.8-1z"/>"#),
+            Self::Sun => format!(
+                "{}{}",
+                solid(r#"<circle cx="12" cy="12" r="4"/>"#),
+                line(r#"<path d="M12 3v1.700M12 19.300V21M3 12h1.700M19.300 12H21M5.600 5.600l1.200 1.200M17.200 17.200l1.200 1.200M18.400 5.600l-1.200 1.200M6.800 17.200l-1.200 1.200"/>"#)
+            ),
+            Self::Capture => format!("{}{}", line(r#"<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>"#), solid(r#"<circle cx="12" cy="12" r="3.400"/>"#)),
+            Self::Lock => format!("{}{}", line(r#"<path d="M8 11V8a4 4 0 0 1 8 0v3"/>"#), solid(r#"<rect x="5.500" y="10.500" width="13" height="9.500" rx="2.500"/>"#)),
+            Self::Project => format!("{}{}", line(r#"<rect x="3" y="5" width="13" height="10" rx="2"/>"#), solid(r#"<rect x="10.500" y="11" width="11" height="8.500" rx="2"/>"#)),
+            Self::Play => solid(r#"<path d="M7 5.300v13.400a1 1 0 0 0 1.500.9l11-6.700a1 1 0 0 0 0-1.800l-11-6.700a1 1 0 0 0-1.500.9z"/>"#),
+            Self::Pause => solid(r#"<rect x="6.500" y="5" width="4" height="14" rx="1.300"/><rect x="13.500" y="5" width="4" height="14" rx="1.300"/>"#),
+            Self::Previous => solid(r#"<path d="M12 7.300v9.400a.8.8 0 0 1-1.200.7l-7.600-4.700a.8.8 0 0 1 0-1.400l7.600-4.700a.8.8 0 0 1 1.200.7z"/><path d="M21 7.300v9.400a.8.8 0 0 1-1.200.7l-7.600-4.700a.8.8 0 0 1 0-1.400l7.600-4.700a.8.8 0 0 1 1.200.7z"/>"#),
+            Self::Next => solid(r#"<path d="M12 7.300v9.400a.8.8 0 0 0 1.200.7l7.600-4.700a.8.8 0 0 0 0-1.400l-7.600-4.700a.8.8 0 0 0-1.200.7z"/><path d="M3 7.300v9.400a.8.8 0 0 0 1.200.7l7.600-4.700a.8.8 0 0 0 0-1.400L4.200 6.600a.8.8 0 0 0-1.200.7z"/>"#),
+            Self::Close => line(r#"<path d="M7 7l10 10M17 7L7 17"/>"#),
+            Self::Music => format!("{}{}", line(r#"<path d="M9 17V6l10-2v11"/>"#), solid(r#"<circle cx="6.800" cy="17" r="2.600"/><circle cx="16.800" cy="15" r="2.600"/>"#)),
+            Self::ChevronLeft => line(r#"<path d="M14.500 6l-6 6 6 6"/>"#),
             Self::Warning => format!("{}{}", line(r#"<path d="M12 4l9 15.5H3zM12 10v4.5"/>"#), solid(r#"<circle cx="12" cy="17" r="1"/>"#)),
         };
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#)

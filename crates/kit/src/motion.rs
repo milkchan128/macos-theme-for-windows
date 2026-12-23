@@ -13,12 +13,15 @@ thread_local!(static REDUCED: Cell<bool> = const { Cell::new(false) });
 /// "애니메이션 효과" 끄기나 배터리 절약 모드를 읽는다. 설정이 바뀌었다는 메시지를 받을 때만 부른다.
 pub fn refresh(user_reduce: bool) {
     let mut on = BOOL(1);
-    let mut power = SYSTEM_POWER_STATUS::default();
     unsafe {
         let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default());
-        let _ = GetSystemPowerStatus(&mut power);
     }
-    REDUCED.set(user_reduce || !on.as_bool() || power.SystemStatusFlag == 1);
+    REDUCED.set(user_reduce || !on.as_bool() || saving());
+}
+/// 배터리 절약 모드인지
+pub fn saving() -> bool {
+    let mut power = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.SystemStatusFlag == 1
 }
 pub fn reduced() -> bool {
     REDUCED.get()

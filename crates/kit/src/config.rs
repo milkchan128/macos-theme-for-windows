@@ -68,6 +68,14 @@ pub struct Config {
     pub menubar_date: bool,
     pub menubar_seconds: bool,
     pub menubar_battery_percent: bool,
+    /// 일반 앱 창에 신호등 단추를 입힌다.
+    pub titlebars: bool,
+    /// 신호등을 쓰지 않을 실행 파일 이름이나 경로
+    pub titlebar_exclude: Vec<String>,
+    /// 파일 탐색기 창을 꾸민다.
+    pub explorer: bool,
+    /// Windows 알림 배너를 오른쪽 위로 옮긴다.
+    pub banners_top: bool,
     pub auto_update: bool,
     /// 로그인할 때 셸을 자동으로 시작한다.
     pub autostart: bool,
@@ -88,6 +96,10 @@ impl Default for Config {
             menubar_date: true,
             menubar_seconds: false,
             menubar_battery_percent: true,
+            titlebars: true,
+            titlebar_exclude: vec![],
+            explorer: true,
+            banners_top: true,
             auto_update: true,
             autostart: true,
         }

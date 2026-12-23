@@ -55,6 +55,8 @@ pub struct Gfx {
     pub compositor: Compositor,
     pub dwrite: IDWriteFactory5,
     pub d2d: ID2D1Factory1,
+    /// GPU 없이 CPU로 그리는 PC
+    pub software: bool,
     graphics: CompositionGraphicsDevice,
     _queue: DispatcherQueueController,
 }
@@ -104,11 +106,14 @@ impl Gfx {
             }
             let d3d = d3d.ok_or_else(|| Error::from(E_FAIL))?;
             let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let device = d2d.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
+            let dxgi = d3d.cast::<IDXGIDevice>()?;
+            // Microsoft 기본 렌더 드라이버
+            let software = dxgi.GetAdapter().and_then(|a| a.GetDesc()).is_ok_and(|d| d.VendorId == 0x1414 && d.DeviceId == 0x8C);
+            let device = d2d.CreateDevice(&dxgi)?;
             let dwrite: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let compositor = Compositor::new()?;
             let graphics = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&device)?;
-            Ok(Self { compositor, dwrite, d2d, graphics, _queue: queue })
+            Ok(Self { compositor, dwrite, d2d, software, graphics, _queue: queue })
         }
     }
 

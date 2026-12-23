@@ -53,3 +53,23 @@ pub fn value_names(root: HKEY, path: &str) -> Vec<String> {
     }
     out
 }
+/// `path` 바로 아래 하위 키 이름.
+pub fn subkeys(root: HKEY, path: &str) -> Vec<String> {
+    let mut key = HKEY::default();
+    let mut out = vec![];
+    unsafe {
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) != ERROR_SUCCESS {
+            return out;
+        }
+        loop {
+            let mut b = [0u16; 256];
+            let mut n = b.len() as u32;
+            if RegEnumKeyExW(key, out.len() as u32, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None) != ERROR_SUCCESS {
+                break;
+            }
+            out.push(String::from_utf16_lossy(&b[..n as usize]));
+        }
+        let _ = RegCloseKey(key);
+    }
+    out
+}
