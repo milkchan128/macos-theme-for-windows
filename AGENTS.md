@@ -1,0 +1,51 @@
+# AGENTS.md
+
+프로젝트 규칙은 [CLAUDE.md](CLAUDE.md)를 따른다.
+
+## Development Map
+
+### Structure
+crates/
+├─ kit/src/            # 화면·설정·배포 공통부
+│  ├─ gfx, glass, motion, window, text, theme, icons  # 합성 렌더링과 디자인 토큰
+│  ├─ config, i18n, paths, reg   # 설정 파일, 문구·KST, 폴더, 레지스트리
+│  ├─ fontpack.rs      # 시스템 이름을 가진 글꼴 묶음 생성
+│  └─ archive, sign, http   # 설치 묶음, 서명, 내려받기
+├─ app/src/            # macos-theme.exe 하나로 모든 역할
+│  ├─ main.rs          # 실행 인자별 역할 분기
+│  ├─ watchdog.rs      # 셸 감시, 긴급 해제, 업데이트 시점
+│  ├─ shell.rs         # 창 이벤트 → Dock·메뉴 막대 갱신
+│  ├─ dock, menubar, menu, tray, status, taskbar   # 셸 화면 요소
+│  ├─ ui.rs            # 설정·설치 화면 위젯
+│  ├─ settings.rs, setup.rs   # 설정 앱, 설치·제거 화면
+│  ├─ install.rs, fonts.rs    # 관리자 권한 작업
+│  └─ update.rs, state.rs     # 업데이트, 원래 상태 기록
+└─ xtask/              # 서명 키, 아이콘, 설치 파일 만들기
+assets/                # 글꼴, 배경화면, 아이콘, 공개 키
+tools/sandbox/         # Windows Sandbox 화면 시험 (s1~s11)
+docs/releases/         # 태그별 릴리스 글
+
+### Flow
+- 실행: 로그인 예약 작업 → `--autostart`(감시) → `--shell`
+- 설정: `--settings` → config.json → WM_RELOAD → 셸
+- 설치: setup.exe → 설치 화면 → UAC → `--install-machine` → 재부팅 → 자동 시작
+- 업데이트: `--check-update` → 서명 확인 → `--finish-update` → 관리자 예약 작업 `--apply-update`
+- 배포: `v*` 태그 → GitHub Actions → `cargo xtask pack` → Releases
+
+### Dependencies
+- windows: Win32·WinRT 전체 (렌더링, 암호, 압축, HTTP 포함)
+- serde, serde_json: 설정과 업데이트 정보
+- winresource: 아이콘·버전 정보 (빌드 때만)
+
+### Decisions & Constraints
+- 움직임은 Composition이 맡고, 유휴 상태에서 타이머로 다시 그리지 않는다
+- 일반 권한 프로세스가 만든 파일은 서명 확인 없이 관리자 쪽에서 쓰지 않는다
+- 관리자 작업의 상태와 로그는 Program Files 아래 `state`에만 둔다
+- 레지스트리를 바꾸기 전에 원래 값을 백업하고, 제거 때 그 값 그대로 되돌린다
+- 앱 바 등록 중에는 가짜 트레이 창을 뒤로, 그 밖에는 항상 앞에 둔다
+- 오래 걸리는 일은 화면 스레드에서 하지 않는다
+- 그리는 데 쓰는 글꼴 파일은 화면이 떠 있는 동안 지우지 않는다
+- `assets/update-key.pub`을 바꾸면 기존 사용자가 업데이트를 받지 못한다
+- 버전을 올릴 때 Cargo.toml, 태그, docs/releases 글을 함께 맞춘다
+- Apple·Microsoft 원본 글꼴, 아이콘, 배경화면을 넣지 않는다
+- 안티치트 우회 기능을 만들지 않는다
