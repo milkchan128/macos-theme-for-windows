@@ -111,7 +111,8 @@ impl Frames {
             let mut later = self.later.borrow_mut();
             if self.on.0 && tried < 6 && apps::is_app_window(w) && !later.iter().any(|l| l.0 == w) {
                 later.push((w, tried + 1));
-                unsafe { SetTimer(shell::hub(), shell::T_FRAMES, 700, None) };
+                // 느린 PC에서는 창이 다 뜨기까지 오래 걸리므로 간격을 늘려 가며 15초쯤 지켜본다.
+                unsafe { SetTimer(shell::hub(), shell::T_FRAMES, 700 * (tried as u32 + 1), None) };
             }
             return;
         }

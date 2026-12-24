@@ -335,7 +335,8 @@ impl Frame {
                 return;
             }
             let dc = GetDC(None);
-            let c = GetPixel(dc, r.left - (4.0 * self.scale()) as i32, r.top + 2).0;
+            // 맨 위 몇 픽셀은 앱이 그린 밝은 테두리일 수 있어 조금 내려가서 읽는다.
+            let c = GetPixel(dc, r.left - (4.0 * self.scale()) as i32, r.top + (8.0 * self.scale()) as i32).0;
             ReleaseDC(None, dc);
             if c != u32::MAX {
                 self.back = (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16) & 0xFF;
