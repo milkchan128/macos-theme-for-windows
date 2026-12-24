@@ -22,10 +22,10 @@ WinClick MacThemeSetup 352 605; Wait 900; Shot 2-progress; Wait 14000; Shot 3-do
 WinClick MacThemeSetup 210 605; Wait 7000
 Start-Process charmap; Start-Process notepad; Start-Process explorer C:\Windows; Wait 7000; Shot 4-running
 State '설치'
-Stage good 0.7.1 -Tamper; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 6000; State '변조한 업데이트'
-Stage good 0.7.1; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 9000; State '업데이트'; Shot 5-updated
+Stage good 0.7.2 -Tamper; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 6000; State '변조한 업데이트'
+Stage good 0.7.2; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 9000; State '업데이트'; Shot 5-updated
 Start-Process explorer C:\Users; Wait 4000; State '새 창'; Shot 6-new
-Stage broken 0.7.2; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 16000; State '고장 난 업데이트'; Shot 7-rollback
+Stage broken 0.7.3; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 16000; State '고장 난 업데이트'; Shot 7-rollback
 Get-ChildItem $dir | % { "  $($_.Name) $($_.Length)" }
 Start-Process $exe '--uninstall'; WaitWin MacThemeSetup; Wait 1200; Shot 8-ask
 WinClick MacThemeSetup 352 605; Wait 9000; Shot 9-removed
