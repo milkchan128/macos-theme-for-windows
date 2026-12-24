@@ -33,7 +33,7 @@ crates/
 └─ xtask/              # 서명 키, 아이콘, 설치 파일 만들기
 assets/                # 글꼴, 배경화면, 공개 키, icons(만든 결과, dock은 앱 그림)·icons-src(GPL 원본)
 tools/icons.py         # icons-src → icons 변환
-tools/sandbox/, tools/vm/     # 화면 시험 단계(s1~s24), Hyper-V VM에서 실행
+tools/sandbox/, tools/vm/     # 화면 시험 단계(s1~s25), Hyper-V VM에서 실행
 docs/releases/         # 태그별 릴리스 글
 
 ### Flow
