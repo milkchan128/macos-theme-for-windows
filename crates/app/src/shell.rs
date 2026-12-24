@@ -83,8 +83,9 @@ fn recents(old: Vec<Entry>, mut open: Vec<Entry>, pinned: impl Fn(&Entry) -> boo
     v.retain(|e| !(e.windows.is_empty() && drop > 0 && { drop -= 1; true }));
     v
 }
+/// 업데이트하면 열려 있던 예전 실행 파일의 이름이 바뀌므로 폴더로 견준다.
 fn is_self(exe: &str) -> bool {
-    std::env::current_exe().is_ok_and(|p| p.as_os_str().eq_ignore_ascii_case(exe))
+    std::env::current_exe().is_ok_and(|p| p.parent().zip(std::path::Path::new(exe).parent()).is_some_and(|(a, b)| a.as_os_str().eq_ignore_ascii_case(b)))
 }
 
 struct Shell {
