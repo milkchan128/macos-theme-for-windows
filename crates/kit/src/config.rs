@@ -87,6 +87,8 @@ pub struct Config {
     pub dock_layout: u32,
     /// 비어 있으면 첫 실행에서 기존 작업 표시줄 고정 목록을 가져온다.
     pub dock_pins: Option<Vec<Pin>>,
+    /// Windows 키로 시작 메뉴 대신 Launchpad를 연다.
+    pub win_key: bool,
     pub menubar_date: bool,
     pub menubar_seconds: bool,
     pub menubar_battery_percent: bool,
@@ -119,6 +121,7 @@ impl Default for Config {
             dock_recents: true,
             dock_layout: 0,
             dock_pins: None,
+            win_key: true,
             menubar_date: true,
             menubar_seconds: false,
             menubar_battery_percent: true,

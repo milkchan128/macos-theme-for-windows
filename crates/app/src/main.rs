@@ -30,6 +30,7 @@ mod tray;
 mod ui;
 mod update;
 mod watchdog;
+mod winkey;
 
 use kit::windows::Win32::System::Com::*;
 use kit::windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};

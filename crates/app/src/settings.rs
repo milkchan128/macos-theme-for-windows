@@ -285,6 +285,10 @@ fn dock(p: &mut Page, c: &Config) -> Result<()> {
             .note(t("고정하지 않은 앱을 닫아도 세 개까지 Dock에 남겨 둡니다.", "Keeps up to three closed apps that are not pinned in the Dock.")),
     ])?;
     p.group(vec![
+        row(t("Windows 키로 Launchpad 열기", "Open Launchpad with the Windows Key"), flip(c.win_key, |c, v| c.win_key = v))
+            .note(t("시작 메뉴는 Ctrl + Esc로 열 수 있습니다. 전체 화면 앱을 쓰는 동안에는 적용하지 않습니다.", "Press Ctrl + Esc for the Start menu. Not used while an app is full screen.")),
+    ])?;
+    p.group(vec![
         row(t("아이콘 배치", "Icon Layout"), Tail::Button(t("기본 배치로 되돌리기", "Reset to Default").into(), action(|_, _| edit(|c| c.dock_pins = Some(crate::look::default_pins())))))
             .note(t("macOS의 처음 Dock과 같은 순서로 놓습니다. 지금 고정한 앱 목록은 지워집니다.", "Uses the same order as a new Mac. Your current pinned apps are replaced.")),
     ])?;

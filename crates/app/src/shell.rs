@@ -1,5 +1,6 @@
 //! 셸 프로세스의 중심. 창 이벤트를 모아 Dock과 메뉴 막대에 전달한다.
 use crate::apps::{self, Identity};
+use crate::winkey::WinKey;
 use crate::dock::Dock;
 use crate::frames::Frames;
 use crate::menubar::MenuBar;
@@ -31,7 +32,7 @@ pub const WM_STATUS: u32 = WM_APP + 3;
 pub const WM_PANEL: u32 = WM_APP + 4;
 /// 제목 표시줄 DLL의 응답. wParam은 창, lParam은 붙음(1)·떨어짐(0)·창 배치 메뉴 요청(2)·아이콘팩 붙음(3). 저장된 아이콘이 준비되면 우리 셸이 4를 보낸다.
 pub const WM_FRAME: u32 = WM_APP + 5;
-/// wParam 0은 Launchpad를 여닫고, 1은 앱 목록이 달라졌다는 알림이다.
+/// wParam 0은 Launchpad를 여닫고, 1은 앱 목록이 달라졌다는, 2는 한/영 표시가 달라졌을 수 있다는 알림이다.
 pub const WM_LAUNCHPAD: u32 = WM_APP + 6;
 
 const T_SYNC: usize = 1;
@@ -106,6 +107,7 @@ struct Shell {
     taskbar_created: u32,
     quiet: Cell<bool>,
     frames: RefCell<Option<Frames>>,
+    winkey: RefCell<Option<WinKey>>,
 }
 
 thread_local!(static SHELL: RefCell<Option<Rc<Shell>>> = const { RefCell::new(None) });
@@ -164,6 +166,7 @@ pub fn run() -> i32 {
         taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
         quiet: Cell::new(false),
         frames: RefCell::new(None),
+        winkey: RefCell::new(None),
     });
     SHELL.set(Some(s.clone()));
     s.first_pins();
@@ -178,6 +181,7 @@ pub fn run() -> i32 {
     for h in hooks {
         let _ = unsafe { UnhookWinEvent(h) };
     }
+    s.winkey.take();
     s.reserves.borrow_mut().clear();
     s.frames.take();
     crate::frames::release();
@@ -283,6 +287,11 @@ impl Shell {
         self.sync(true);
         crate::panel::rebuild(&theme);
         self.dress(&cfg, theme.dark);
+        let mut key = self.winkey.borrow_mut();
+        if cfg.win_key != key.is_some() {
+            *key = if cfg.win_key { WinKey::start(self.hub.hwnd) } else { None };
+        }
+        crate::status::listen(self.hub.hwnd, key.is_none());
     }
 
     /// 제목 표시줄 설정이 바뀐 만큼만 반영한다.
@@ -393,6 +402,7 @@ impl Shell {
             .iter()
             .map(|m| real && r.left <= m.rect.left && r.top <= m.rect.top && r.right >= m.rect.right && r.bottom >= m.rect.bottom)
             .collect();
+        crate::winkey::FULLSCREEN.store(cover.contains(&true), std::sync::atomic::Ordering::Relaxed);
         let old = self.covered.replace(cover.clone());
         for ((m, now), was) in self.monitors.borrow().iter().zip(cover).zip(old) {
             if now == was {
@@ -534,6 +544,9 @@ impl Shell {
                 }
                 WM_PANEL => crate::panel::refresh(),
                 WM_LAUNCHPAD if wp.0 == 1 => crate::launchpad::updated(),
+                WM_LAUNCHPAD if wp.0 == 2 => {
+                    SetTimer(Some(hwnd), T_INPUT, 60, None);
+                }
                 WM_LAUNCHPAD => launchpad(),
                 WM_RELOAD => self.reload(),
                 WM_STOP | WM_CLOSE => PostQuitMessage(0),

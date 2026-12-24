@@ -95,11 +95,6 @@ impl Monitoring {
             }
             let mut h = HANDLE::default();
             let _ = NotifyNetworkConnectivityHintChange(Some(net_changed), Some(hub.0), 0, &mut h);
-            // 한/영 키를 눌렀을 때만 입력 상태를 다시 읽는다.
-            let _ = RegisterRawInputDevices(
-                &[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: hub }],
-                size_of::<RAWINPUTDEVICE>() as u32,
-            );
             let m = Self { devices, endpoint: RefCell::new(None), hub };
             m.bind_audio();
             m
@@ -178,12 +173,22 @@ fn network() -> Net {
     }
 }
 
+/// 한/영 키를 눌렀을 때만 입력 상태를 다시 읽도록 키보드 원시 입력을 받거나 그만 받는다.
+/// 받는 동안에는 이 프로세스의 창이 앞에 있을 때 winkey의 훅이 불리지 않으므로 둘을 함께 쓰지 않는다.
+pub fn listen(hub: HWND, on: bool) {
+    let (flags, target) = if on { (RIDEV_INPUTSINK, hub) } else { (RIDEV_REMOVE, HWND::default()) };
+    let _ = unsafe { RegisterRawInputDevices(&[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: flags, hwndTarget: target }], size_of::<RAWINPUTDEVICE>() as u32) };
+}
+/// 누르면 한/영 표시가 달라질 수 있는 키
+pub fn is_mode_key(vk: VIRTUAL_KEY) -> bool {
+    matches!(vk, VK_HANGUL | VK_LWIN | VK_RWIN | VK_CAPITAL)
+}
 pub fn is_hangul_key(lp: LPARAM) -> bool {
     unsafe {
         let mut raw = RAWINPUT::default();
         let mut n = size_of::<RAWINPUT>() as u32;
         let got = GetRawInputData(HRAWINPUT(lp.0 as _), RID_INPUT, Some((&raw mut raw).cast()), &mut n, size_of::<RAWINPUTHEADER>() as u32);
-        got != u32::MAX && raw.header.dwType == RIM_TYPEKEYBOARD.0 && matches!(VIRTUAL_KEY(raw.data.keyboard.VKey), VK_HANGUL | VK_LWIN | VK_RWIN | VK_SPACE | VK_CAPITAL) && raw.data.keyboard.VKey != VK_SPACE.0
+        got != u32::MAX && raw.header.dwType == RIM_TYPEKEYBOARD.0 && is_mode_key(VIRTUAL_KEY(raw.data.keyboard.VKey))
     }
 }
 
