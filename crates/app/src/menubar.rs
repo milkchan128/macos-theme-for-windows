@@ -54,7 +54,7 @@ pub struct MenuBar {
     pub window: Window,
     glass: Glass,
     /// 배경화면 조각을 깔아 두었는지
-    still: bool,
+    pub still: bool,
     hover: SpriteVisual,
     /// 배경화면 밝기에 맞춘 색. 막대에서 여는 메뉴와 패널에는 설정한 색 그대로인 `base`를 넘긴다.
     theme: Theme,

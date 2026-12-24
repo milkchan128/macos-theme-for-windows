@@ -107,6 +107,8 @@ struct Shell {
     covered: RefCell<Vec<bool>>,
     taskbar_created: u32,
     quiet: Cell<bool>,
+    /// 마지막으로 본 탐색기의 작업 표시줄. 바뀌었으면 탐색기가 다시 시작된 것이다.
+    explorer: Cell<HWND>,
     frames: RefCell<Option<Frames>>,
     winkey: RefCell<Option<WinKey>>,
 }
@@ -166,6 +168,7 @@ pub fn run() -> i32 {
         covered: Default::default(),
         taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
         quiet: Cell::new(false),
+        explorer: Default::default(),
         frames: RefCell::new(None),
         winkey: RefCell::new(None),
     });
@@ -259,6 +262,7 @@ impl Shell {
         } else {
             crate::banner::scan();
         }
+        self.explorer.set(taskbar::native().first().copied().unwrap_or_default());
         self.theme.set(Theme::load(&cfg));
         let theme = self.theme.get();
         self.reserves.borrow_mut().clear();
@@ -475,6 +479,10 @@ impl Shell {
                                 self.tray.announce();
                             }
                             SetTimer(Some(hwnd), T_QUIET, 500, None);
+                            // 로그인 직후에는 투명 효과나 배경화면을 아직 읽지 못했을 수 있다.
+                            if Theme::load(&self.cfg.borrow()) != self.theme.get() || self.bars.borrow().iter().any(|b| !b.still && b.stale()) {
+                                SetTimer(Some(hwnd), T_REBUILD, 150, None);
+                            }
                             crate::launchpad::load();
                             // 로그인 직후에는 화면 합성이 준비되지 않아 유리가 회색으로 굳으므로 이때 연다.
                             if crate::state::flag(crate::state::FIRST_RUN) {
@@ -560,7 +568,9 @@ impl Shell {
                 }
                 m if m == self.taskbar_created => {
                     // 우리가 보낸 알림이 아니면 탐색기가 다시 시작된 것이다.
-                    if !self.quiet.get() {
+                    let bar = taskbar::native().first().copied().unwrap_or_default();
+                    if !self.quiet.get() || bar != self.explorer.get() {
+                        self.explorer.set(bar);
                         kit::log("탐색기 재시작 감지");
                         self.quiet.set(true);
                         SetTimer(Some(hwnd), T_REBUILD, 300, None);

@@ -281,6 +281,12 @@ impl Handler for Tray {
         // 작업 표시줄에 묻는 나머지 메시지는 탐색기가 답하게 한다.
         if (msg == WM_COPYDATA || msg >= WM_USER)
             && let Some(real) = crate::taskbar::native().first() {
+                // 기다리지 않고 보낸 메시지는 넘길 때도 기다리지 않는다. 탐색기가 시작하면서 자기에게 부친 메시지를
+                // SendMessage로 넘기면, 탐색기는 그 안에서 COM을 부르지 못해(RPC_E_CANTCALLOUT_ININPUTSYNCCALL) 죽는다.
+                if unsafe { InSendMessageEx(None) } & ISMEX_SEND == 0 {
+                    let _ = unsafe { PostMessageW(Some(*real), msg, wp, lp) };
+                    return Some(LRESULT(0));
+                }
                 let mut r = 0usize;
                 unsafe { SendMessageTimeoutW(*real, msg, wp, lp, SMTO_ABORTIFHUNG, 1000, Some(&mut r)) };
                 return Some(LRESULT(r as isize));
