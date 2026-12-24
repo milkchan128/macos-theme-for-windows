@@ -64,6 +64,27 @@ OTHER = {
     },
 }
 
+# Dock 전용 앱 그림. 어느 앱에 쓸지는 crates/app/src/look.rs가 정한다. (apps, notes는 직접 그린 그림)
+DOCK = """apps notes file-manager microsoft-edge google-chrome firefox brave opera vivaldi internet-mail ms-outlook ms-word ms-excel ms-powerpoint ms-onenote
+ms-office teams-for-linux shotwell accessories-camera preferences-kde-connect gnome-todo gnome-music applications-games softwarecenter preferences-system calc
+preferences-system-time indicator-weather Terminal accessories-text-editor gnome-paint accessories-screenshot gnome-sound-recorder utilities-system-monitor help copilot
+newsflash discord visual-studio-code steam spotify-client kakaotalk notion slack whatsapp telegram Zoom obs claude vlc figma github-desktop blender
+filezilla qbittorrent obsidian postman pycharm idea webstorm rider clion goland android-studio battlenet minecraft roblox unityhub unreal-editor zed""".split()
+
+def app(name, theme):
+    kept = os.path.join(SRC, "dock", name + ".svg")
+    at = name
+    for _ in range(6):
+        if not theme or os.path.isfile(kept) and name in ("apps", "notes"):
+            break
+        p = os.path.join(theme, "apps/scalable", at + ".svg")
+        if os.path.isfile(p) and os.path.getsize(p) > 200:
+            shutil.copyfile(p, kept)
+            break
+        # 다른 이름은 links 폴더에 심볼릭 링크로 들어 있다.
+        at = os.path.basename(os.readlink(os.path.join(theme, "../links/apps/scalable", at + ".svg")))[:-4]
+    return open(kept, encoding="utf-8").read()
+
 def source(name, theme):
     kept = os.path.join(SRC, name + ".svg")
     if theme:
@@ -99,8 +120,11 @@ def picture(name, size, theme):
 
 def main():
     theme = sys.argv[1] if len(sys.argv) > 1 else None
-    os.makedirs(SRC, exist_ok=True)
+    os.makedirs(os.path.join(SRC, "dock"), exist_ok=True)
     shutil.rmtree(OUT, ignore_errors=True)
+    os.makedirs(os.path.join(OUT, "dock"))
+    for name in DOCK:
+        draw(app(name, theme), 256).save(os.path.join(OUT, "dock", name + ".png"), optimize=True)
     done = {}
     for module, table in {"imageres.dll": IMAGERES, **OTHER}.items():
         os.makedirs(os.path.join(OUT, module))
