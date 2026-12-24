@@ -278,7 +278,9 @@ fn has_buttons(w: HWND) -> bool {
     unsafe {
         let style = WINDOW_STYLE(GetWindowLongPtrW(w, GWL_STYLE) as u32);
         let ex = WINDOW_EX_STYLE(GetWindowLongPtrW(w, GWL_EXSTYLE) as u32);
-        if !style.contains(WS_THICKFRAME) || style.contains(WS_CHILD) || ex.contains(WS_EX_TOOLWINDOW) || IsIconic(w).as_bool() || apps::pid(w) == std::process::id() {
+        // 메모장은 대화 상자가 떠 있는 동안 크기 조절 테두리를 떼어 낸다. 크기를 바꿀 수 없는 앱에도 없다.
+        let framed = style.contains(WS_THICKFRAME) || (style & WS_CAPTION == WS_CAPTION && style.contains(WS_SYSMENU));
+        if !framed || style.contains(WS_CHILD) || ex.contains(WS_EX_TOOLWINDOW) || IsIconic(w).as_bool() || apps::pid(w) == std::process::id() {
             return false;
         }
         let mut r = RECT::default();
