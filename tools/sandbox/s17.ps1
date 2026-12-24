@@ -22,10 +22,10 @@ WinClick MacThemeSetup 352 605; Wait 900; Shot 2-progress; Wait 14000; Shot 3-do
 WinClick MacThemeSetup 210 605; Wait 7000
 Start-Process charmap; Start-Process notepad; Start-Process explorer C:\Windows; Wait 7000; Shot 4-running
 State '설치'
-Stage good 0.5.1 -Tamper; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 6000; State '변조한 업데이트'
-Stage good 0.5.1; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 9000; State '업데이트'; Shot 5-updated
+Stage good 0.6.1 -Tamper; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 6000; State '변조한 업데이트'
+Stage good 0.6.1; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 9000; State '업데이트'; Shot 5-updated
 Start-Process explorer C:\Users; Wait 4000; State '새 창'; Shot 6-new
-Stage broken 0.5.2; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 16000; State '고장 난 업데이트'; Shot 7-rollback
+Stage broken 0.6.2; (Start-Process $exe '--finish-update' -PassThru).WaitForExit(30000) | Out-Null; Wait 16000; State '고장 난 업데이트'; Shot 7-rollback
 Get-ChildItem $dir | % { "  $($_.Name) $($_.Length)" }
 Start-Process $exe '--uninstall'; WaitWin MacThemeSetup; Wait 1200; Shot 8-ask
 WinClick MacThemeSetup 352 605; Wait 9000; Shot 9-removed
@@ -34,4 +34,5 @@ State '제거'
 "글꼴 원래대로: $((FontState) -eq $before)  배경 원래대로: $((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -eq $paper)"
 "남은 파일: $((Get-ChildItem $dir -Recurse -EA 0 | % Name) -join ', ')"
 "사용자 폴더: $(Test-Path "$env:APPDATA\macos-theme-for-windows") $(Test-Path "$env:LOCALAPPDATA\macos-theme-for-windows")  예약 작업: $(@(Get-ScheduledTask 'macos-theme*' -EA 0).Count)"
+"폴더 미리 보기 원래대로: $($null -eq (Get-ItemProperty 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell' -EA 0).Logo)"
 Get-Process charmap, notepad -EA 0 | Stop-Process -Force
