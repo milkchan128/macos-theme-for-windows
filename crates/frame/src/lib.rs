@@ -129,6 +129,8 @@ fn attach(owner: HWND, look: LPARAM) {
         }
         let class = w!("MacThemeTitleBar");
         let inst = HINSTANCE(module(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT).0);
+        // 창 클래스는 DLL이 내려가도 남는다. 업데이트된 DLL이 같은 주소에 올라오면 옛 함수 주소를 부르게 되므로 먼저 지운다. 쓰는 창이 있으면 지워지지 않는다.
+        let _ = UnregisterClassW(class, Some(inst));
         RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(strip_proc), hInstance: inst, lpszClassName: class, ..Default::default() });
         // 소유된 창은 항상 주인 바로 위에 있고, 최소화하면 함께 사라진다.
         // 띠는 그림만 맡고 마우스는 Windows가 아래에 있는 원래 창으로 바로 넘긴다.
