@@ -12,7 +12,7 @@ function Measure-Drag($name, $win, $grab, $mx, $my, $cy = 16) {
   $b = [U]::Bounds($win); Click ($b.l + $grab * $K) ($b.t + 10 * $K); Wait 900
   $strip = [U]::All() | ? { $_ -match 'MacThemeTitleBar' } | % { ($_ -split 'cloak=')[1] }
   $c = Pixel ($b.l + $mx * $K) ($b.t + $my * $K); Shot "$name"
-  "$name 띠 cloak=$($strip -join ',') 표시 $c : " + (& C:\mtw\draglag.exe ([int]($b.l + $grab * $K)) ([int]($b.t + 10 * $K)) ([int]($b.t + $cy * $K)) ([int]($b.t + $my * $K)) FF5F57 $c 400 2)
+  "$name 띠 cloak=$($strip -join ',') 표시 $c : " + ((& C:\mtw\draglag.exe ([int]($b.l + $grab * $K)) ([int]($b.t + 10 * $K)) ([int]($b.t + $cy * $K)) ([int]($b.t + $my * $K)) FF5F57 $c 400 2) -join "`n")
   Wait 800; $a = [U]::Bounds($win); "   옮긴 거리 $($a.l - $b.l), 크기 $($a.r - $a.l)x$($a.b - $a.t)"; Shot "$name-after"
   $r0 = Red $win $cy; [void][U]::ShowWindow($win, 3); Wait 1500; $r1 = Red $win $cy; Shot "$name-max"; [void][U]::ShowWindow($win, 9); Wait 1500; [void][U]::ShowWindow($win, 6); Wait 900; [void][U]::ShowWindow($win, 9); Wait 1800
   "   빨간 단추: $r0, 최대화 $r1, 돌아온 뒤 $(Red $win $cy)"

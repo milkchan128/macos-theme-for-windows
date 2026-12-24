@@ -116,5 +116,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let off = gaps.iter().filter(|g| **g != usual).count();
     let most = gaps.iter().map(|g| (g - usual).abs()).max().unwrap_or(0);
     println!("frames {} (moving {moving}), off {off} = {:.1}%, max {most}px", gaps.len(), off as f32 * 100.0 / gaps.len() as f32);
+    // 어긋난 프레임은 앞 프레임과 함께 적어, 신호등과 본문 중 어느 쪽을 잘못 찾았는지 가려낼 수 있게 한다.
+    for w in frames.windows(2).filter(|w| w[1].0 - w[1].1 != usual).take(12) {
+        println!("  light {} -> {}, body {} -> {}", w[0].0, w[1].0, w[0].1, w[1].1);
+    }
     Ok(())
 }

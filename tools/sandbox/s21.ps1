@@ -30,7 +30,7 @@ Click ($b.l + (6 + 81) * $K) ($b.b - 30 * $K); Wait 700; "Dock 칸으로 닫힘 
 Win; Wait 900; Click ($W * 0.09 + ($W * 0.82 / 7) * 0.5) (96 * $K + 40 * $K); Wait 3000; "첫 앱 누르기: $(Pad) / $(Fore)"; Close-Front; Wait 500
 1..6 | % { Win; Wait 120 }; Wait 900; "빠르게 여섯 번 뒤 열림 $(Pad) / 시작 메뉴 $(Start-Open)"; if (Pad) { Win; Wait 600 }
 Keys 0x11, 0x1B; Wait 1200; "Ctrl+Esc 시작 메뉴 $(Start-Open)"; Win; Wait 1200; "  이때 Windows 키: Launchpad $(Pad) / $(Fore)"; Win; Wait 900; "  한 번 더: Launchpad $(Pad)"; if (Pad) { Win; Wait 700 }
-Start-Process $exe '--settings'; Wait 3000; [void][U]::SetForegroundWindow([U]::FindWindow('MacThemeSettings', [NullString]::Value)); Wait 500; $was = Fore; Win; Wait 1000; "설정 창($was)에서: Launchpad $(Pad)"; Win; Wait 900; "  다시 누르면 닫힘 $(-not (Pad)) / $(Fore)"; Close-Front; Wait 600
+Start-Process $exe '--settings'; Wait 3000; WinClick MacThemeSettings 450 26; Wait 600; $was = Fore; Win; Wait 1000; "설정 창($was)에서: Launchpad $(Pad)"; Win; Wait 900; "  다시 누르면 닫힘 $(-not (Pad)) / $(Fore)"; Close-Front; Wait 600
 Set-WinKey $false; Win; Wait 1300; "끈 뒤: Launchpad $(Pad) / 시작 메뉴 $(Start-Open)"; Keys 0x1B; Wait 700; Set-WinKey $true
 [IO.File]::WriteAllText('C:\mtw\full.ps1', 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = "None"; $f.Text = "full"; $f.StartPosition = "Manual"; $f.Bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.BackColor = "Black"; [Windows.Forms.Application]::Run($f)')
 $q = Start-Process powershell -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\mtw\full.ps1' -PassThru; Wait 4000; Click ($W / 2) ($H / 2); Wait 1000
