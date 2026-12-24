@@ -4,7 +4,7 @@ use kit::windows::ApplicationModel::AppInfo;
 use kit::windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use kit::windows::Media::Control::*;
 use kit::windows::Networking::Connectivity::NetworkInformation;
-use kit::windows::Storage::Streams::DataReader;
+use kit::windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 use kit::windows::UI::Notifications::Management::*;
 use kit::windows::UI::Notifications::*;
 use kit::windows::Win32::Devices::Display::*;
@@ -152,6 +152,21 @@ fn radio(kind: RadioKind) -> Option<Radio> {
     all.into_iter().find(|r| r.Kind() == Ok(kind))
 }
 
+fn picture(from: &IRandomAccessStreamReference, side: u32) -> Result<Vec<u8>> {
+    let f = from.OpenReadAsync()?.join()?;
+    let n = f.Size()?.min(16 << 20) as u32;
+    let r = DataReader::CreateDataReader(&f)?;
+    r.LoadAsync(n)?.join()?;
+    let mut b = vec![0u8; r.UnconsumedBufferLength()? as usize];
+    r.ReadBytes(&mut b)?;
+    image::cover_bytes(&b, side, side)
+}
+/// 스토어 앱이 들고 있는 원본 로고. 프리멀티플라이드 BGRA.
+pub fn logo(aumid: &str, side: u32) -> Result<Vec<u8>> {
+    let size = kit::windows::Foundation::Size { Width: side as f32, Height: side as f32 };
+    picture(&AppInfo::GetFromAppUserModelId(&HSTRING::from(aumid))?.DisplayInfo()?.GetLogo(size)?.cast()?, side)
+}
+
 fn media(cache: &mut (String, Option<Arc<Vec<u8>>>)) -> Result<Media> {
     let s = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetCurrentSession()?;
     let p = s.TryGetMediaPropertiesAsync()?.join()?;
@@ -163,13 +178,7 @@ fn media(cache: &mut (String, Option<Arc<Vec<u8>>>)) -> Result<Media> {
     // 곡 정보보다 그림이 늦게 오는 앱이 있어, 그림을 얻기 전까지는 다시 시도한다.
     if cache.0 != key || cache.1.is_none() {
         let art = || -> Result<Vec<u8>> {
-            let f = p.Thumbnail()?.OpenReadAsync()?.join()?;
-            let n = f.Size()?.min(16 << 20) as u32;
-            let r = DataReader::CreateDataReader(&f)?;
-            r.LoadAsync(n)?.join()?;
-            let mut b = vec![0u8; r.UnconsumedBufferLength()? as usize];
-            r.ReadBytes(&mut b)?;
-            image::cover_bytes(&b, ART, ART)
+            picture(&p.Thumbnail()?, ART)
         };
         *cache = (key, art().ok().map(Arc::new));
     }

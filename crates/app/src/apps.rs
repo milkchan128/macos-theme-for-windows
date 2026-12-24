@@ -266,8 +266,21 @@ pub fn icon(launch: &str) -> Option<Pixels> {
         let bmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
         let px = bitmap_pixels(bmp);
         let _ = DeleteObject(HGDIOBJ(bmp.0));
+        if let Some(id) = launch.strip_prefix(r"shell:AppsFolder\")
+            && px.as_ref().is_some_and(plated)
+            && let Ok(data) = crate::system::logo(id, 256) {
+                return Some(Pixels { data, w: 256, h: 256 });
+            }
         px
     }
+}
+/// 일부 Windows 빌드는 스토어 앱 아이콘을 단색 판 한가운데에 작게 올려서 준다.
+fn plated(p: &Pixels) -> bool {
+    let px = p.data.as_chunks::<4>().0;
+    let at = |x: u32, y: u32| px[(y * p.w + x) as usize];
+    let back = at(0, 0);
+    let edge = p.w.min(p.h) / 4;
+    back[3] == 255 && (0..p.h).all(|y| (0..p.w).all(|x| (edge..p.w - edge).contains(&x) && (edge..p.h - edge).contains(&y) || at(x, y) == back))
 }
 
 /// 아이콘 모양 분석. 판에 꽉 채울지, 판 위에 올릴지 정한다.
@@ -353,6 +366,14 @@ mod tests {
         assert!(!shape(&image(|x, y| (x - 32).pow(2) + (y - 32).pow(2) < 900)).unwrap().filled);
         assert!(!shape(&image(|x, y| x == y)).unwrap().filled);
         assert_eq!(shape(&image(|_, _| false)), None);
+    }
+    #[test]
+    fn 단색_판에_작게_올린_아이콘을_알아본다() {
+        let blue = [0xD7, 0x78, 0, 255];
+        let image = |f: &dyn Fn(u32, u32) -> [u8; 4]| Pixels { data: (0..64 * 64).flat_map(|i| f(i % 64, i / 64)).collect(), w: 64, h: 64 };
+        assert!(plated(&image(&|x, y| if (24..40).contains(&x) && (24..40).contains(&y) { [0, 0, 0, 255] } else { blue })));
+        assert!(!plated(&image(&|x, y| if (8..56).contains(&x) && (8..56).contains(&y) { [0, 0, 0, 255] } else { blue })));
+        assert!(!plated(&image(&|_, _| [0; 4])));
     }
     #[test]
     fn 웹_앱은_브라우저와_다른_앱으로_본다() {
