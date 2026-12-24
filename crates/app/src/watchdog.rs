@@ -74,6 +74,12 @@ fn stop(child: &mut Child) {
     crate::frames::release();
 }
 
+/// 로그아웃하거나 PC를 끄는 중에 Windows가 셸을 끝낸 것인지. 고장으로 세면 다음 로그인 때 테마가 꺼진다.
+fn session_ending(code: Option<i32>) -> bool {
+    // DBG_TERMINATE_PROCESS, STATUS_DLL_INIT_FAILED_LOGOFF
+    matches!(code.map(|c| c as u32), Some(0x4001_0004 | 0xC000_026B)) || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0
+}
+
 pub fn run(autostart: bool) -> i32 {
     unsafe {
         let Ok(mutex) = CreateMutexW(None, true, MUTEX) else { return 1 };
@@ -113,8 +119,9 @@ pub fn run(autostart: bool) -> i32 {
         let mut next_check = Instant::now() + Duration::from_secs(60);
         loop {
             let handles: Vec<HANDLE> = [start, end].into_iter().chain(shell.iter().map(|c| HANDLE(c.as_raw_handle()))).collect();
-            // 15초마다 응답 여부만 확인한다. 그 밖에는 잠들어 있다.
-            let wait = MsgWaitForMultipleObjects(Some(&handles), false, if shell.is_some() { 15_000 } else { INFINITE }, QS_ALLINPUT);
+            // 15초마다 응답 여부만 확인한다. 꺼져 있을 때는 고친 버전을 받을 수 있게 업데이트 확인 때만 깨어난다.
+            let sleep = if shell.is_some() { 15_000 } else { next_check.saturating_duration_since(Instant::now()).as_millis() as u32 + 1000 };
+            let wait = MsgWaitForMultipleObjects(Some(&handles), false, sleep, QS_ALLINPUT);
             if wait == WAIT_TIMEOUT {
                 hung = if hub().is_some_and(|h| IsHungAppWindow(h).as_bool()) { hung + 1 } else { 0 };
                 if hung >= 2 {
@@ -124,7 +131,7 @@ pub fn run(autostart: bool) -> i32 {
                     }
                 }
                 // 새 버전이 2분 동안 문제없이 돌면 되돌리기 대상에서 뺀다.
-                if since.elapsed() > Duration::from_secs(120) && state::flag(update::JUST_UPDATED) {
+                if shell.is_some() && since.elapsed() > Duration::from_secs(120) && state::flag(update::JUST_UPDATED) {
                     state::set_flag(update::JUST_UPDATED, false);
                 }
                 if Instant::now() > next_check {
@@ -150,6 +157,13 @@ pub fn run(autostart: bool) -> i32 {
                 kit::log(&format!("셸이 비정상 종료했습니다: {status}"));
                 taskbar::restore(state::original_autohide());
                 crate::frames::release();
+                if session_ending(status.code()) {
+                    // 보통 이 프로세스도 곧 끝난다. 종료가 취소되어 살아남으면 다시 띄운다.
+                    std::thread::sleep(Duration::from_secs(10));
+                    shell = child("--shell");
+                    since = Instant::now();
+                    continue;
+                }
                 crashes.retain(|t| t.elapsed() < Duration::from_secs(120));
                 crashes.push(Instant::now());
                 if crashes.len() < 3 {
@@ -187,5 +201,15 @@ pub fn run(autostart: bool) -> i32 {
                 since = Instant::now();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_ending;
+    #[test]
+    fn 전원을_끌_때_끝난_것은_고장으로_세지_않는다() {
+        assert!(session_ending(Some(0x4001_0004)) && session_ending(Some(0xC000_026B_u32 as i32)));
+        assert!(!session_ending(Some(3)) && !session_ending(Some(0xC000_0005_u32 as i32)) && !session_ending(None));
     }
 }
