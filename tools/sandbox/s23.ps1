@@ -8,6 +8,8 @@ function Red($win, $cy) { $b = [U]::Bounds($win); $n = $b.r - $b.l; $m = New-Obj
 # $grab: 창 왼쪽에서 잡을 곳, $mx·$my: 본문에서 표시 색을 읽을 곳, $cy: 신호등 높이(창 왼쪽 위 기준)
 function Measure-Drag($name, $win, $grab, $mx, $my, $cy = 16) {
   if ($win -eq 0) { "$name 창 없음"; return }
+  # 메모장은 지난 창까지 함께 연다. 본문 색이 같아 측정에 섞이므로 다른 창은 내린다.
+  [U]::All() | ? { $_ -match '\[Notepad\]' -and ($_ -split ' ')[0] -ne "$win" } | % { [void][U]::ShowWindow([IntPtr][long]($_ -split ' ')[0], 6) }
   [void][U]::SetWindowPos($win, -1, 60 * $K, 110 * $K, 760 * $K, 460 * $K, 0x40); [void][U]::SetForegroundWindow($win); Wait 2500
   $b = [U]::Bounds($win); Click ($b.l + $grab * $K) ($b.t + 10 * $K); Wait 900
   $strip = [U]::All() | ? { $_ -match 'MacThemeTitleBar' } | % { ($_ -split 'cloak=')[1] }

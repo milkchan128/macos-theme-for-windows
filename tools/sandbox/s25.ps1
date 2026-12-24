@@ -6,10 +6,10 @@ function Report($t) {
   "$t : 크기 조절 테두리 $(([W.G]::GetWindowLongPtrW($win, -16).ToInt64() -band 0x40000) -ne 0) / 신호등 $on"
 }
 Get-Process Notepad -EA 0 | Stop-Process -Force; Wait 800
-StartShell; Start-Process notepad; $line = $null
+StartShell; $exe = (Get-Process macos-theme)[0].Path; Start-Process notepad; $line = $null
 foreach ($i in 1..30) { $line = [U]::All() | ? { $_ -match '\[Notepad\]' -and $_ -match 'cloak=0' -and $_ -notmatch "'' " } | select -First 1; if ($line) { break }; Wait 500 }
 $win = [IntPtr][long]($line -split ' ')[0]; [void][U]::SetForegroundWindow($win); Wait 5000; Report '평소'
 [Windows.Forms.SendKeys]::SendWait('hello'); Wait 500; [Windows.Forms.SendKeys]::SendWait('^w'); Wait 2000; Report '대화 상자'
 StopShell; Report '테마 끔'
-StartShell; Wait 5000; Report '다시 켬'; Shot 1-again
+Start-Process $exe '--autostart'; WaitWin MacThemeHub; Wait 9000; Report '다시 켬'; Shot 1-again
 Get-Process Notepad -EA 0 | Stop-Process -Force
