@@ -23,6 +23,7 @@ public static class U {
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int n);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(long p);
   delegate bool P(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
@@ -36,6 +37,8 @@ public static class U {
 '@
 [void][U]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $W = [U]::GetSystemMetrics(0); $H = [U]::GetSystemMetrics(1)
+# 화면 배율. 시험 단계의 좌표는 100% 기준으로 쓰고 이 값을 곱한다.
+$K = [U]::GetDpiForWindow([U]::FindWindow('Progman', [NullString]::Value)) / 96
 function Shot($name) {
   $b = New-Object Drawing.Bitmap $W, $H
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose()
@@ -54,7 +57,7 @@ function WinClick($class, $x, $y) {
 }
 function WaitWin($class, $sec = 15) { $u = (Get-Date).AddSeconds($sec); while ([U]::FindWindow($class, [NullString]::Value) -eq 0 -and (Get-Date) -lt $u) { Start-Sleep -Milliseconds 200 } }
 # 그 자리를 창이 무엇이라고 답하는지 (1 본문, 2 제목 표시줄, 8 최소화, 9 최대화, 20 닫기)
-function Hit($w, $x, $y) { [int][U]::SendMessage($w, 0x84, 0, [IntPtr](($y -shl 16) -bor $x)) }
+function Hit($w, $x, $y) { $x = [int]$x; $y = [int]$y; [int][U]::SendMessage($w, 0x84, 0, [IntPtr](($y -shl 16) -bor $x)) }
 function Wait($ms) { Start-Sleep -Milliseconds $ms }
 function StartShell { if (-not (Get-Process macos-theme -EA 0)) { Start-Process C:\mtw\macos-theme.exe '--shell'; WaitWin MacThemeHub; Wait 4000 } }
 function StopShell { [void][U]::SendMessage([U]::FindWindow('MacThemeHub', [NullString]::Value), 0x8002, 0, 0); Wait 3500 }

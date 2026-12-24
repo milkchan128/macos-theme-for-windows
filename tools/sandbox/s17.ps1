@@ -16,6 +16,7 @@ function State($what) {
   "$what | 버전 $((Get-Item $exe -EA 0).VersionInfo.ProductVersion) / 목록 $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\macos-theme-for-windows' -EA 0).DisplayVersion) | 셸 $(@(Get-Process macos-theme -EA 0).Count)개 | 탐색기 $((Get-Process explorer).Id -join ',') | 띠 $strips | $dll"
 }
 $before = FontState; $paper = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper
+MoveTo 960 300; Wait 1500 # 작업 표시줄 왼쪽에 마우스가 있으면 위젯 창이 떠서 설치 화면을 가린다.
 Start-Process C:\mtw\base.exe; WaitWin MacThemeSetup; Wait 1500; Shot 1-welcome
 WinClick MacThemeSetup 352 605; Wait 900; Shot 2-progress; Wait 14000; Shot 3-done
 WinClick MacThemeSetup 210 605; Wait 7000

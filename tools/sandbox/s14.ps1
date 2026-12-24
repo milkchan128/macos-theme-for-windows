@@ -10,12 +10,12 @@ function Dark($on) {
 Start-Process explorer 'C:\Windows'; WaitWin CabinetWClass; Wait 7000
 $hw = [U]::FindWindow('CabinetWClass', [NullString]::Value); $b = [U]::Bounds($hw); "창 $hw $($b.l),$($b.t)-$($b.r),$($b.b)"
 Shot 1-light
-MoveTo ($b.l + 39) ($b.t + 21); Wait 400; Shot 2-hover
-Click ($b.l + 59) ($b.t + 21); Wait 900; "green zoomed=$([U]::IsZoomed($hw))"; Shot 3-max
-Click 58 (28 + 20); Wait 900; "green zoomed=$([U]::IsZoomed($hw))"
+MoveTo ($b.l + 39 * $K) ($b.t + 21 * $K); Wait 400; Shot 2-hover
+Click ($b.l + 59 * $K) ($b.t + 21 * $K); Wait 900; "green zoomed=$([U]::IsZoomed($hw))"; Shot 3-max
+Click (58 * $K) ((28 + 20) * $K); Wait 900; "green zoomed=$([U]::IsZoomed($hw))"
 Dark $true; Shot 4-dark
 Dark $false; Shot 5-light
-$b = [U]::Bounds($hw); Click ($b.r - 25) ($b.t + 14); Wait 700; "원래 닫기 자리를 눌러도 남아 있는지 $([U]::FindWindow('CabinetWClass', [NullString]::Value) -ne 0)"
+$b = [U]::Bounds($hw); Click ($b.r - 25 * $K) ($b.t + 14 * $K); Wait 700; "원래 닫기 자리를 눌러도 남아 있는지 $([U]::FindWindow('CabinetWClass', [NullString]::Value) -ne 0)"
 Copy-Item $log C:\out\xaml.log
 StopShell; Shot 6-restored
 StartShell; Wait 2500; Shot 7-again
