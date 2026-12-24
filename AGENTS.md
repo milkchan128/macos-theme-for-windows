@@ -16,6 +16,8 @@ crates/
 │  ├─ watchdog.rs      # 셸 감시, 긴급 해제, 업데이트 시점
 │  ├─ shell.rs         # 창 이벤트 → Dock·메뉴 막대 갱신
 │  ├─ dock, menubar, menu, tray, status, taskbar   # 셸 화면 요소
+│  ├─ look.rs, fan.rs  # Dock 기본 배치·앱별 그림, 다운로드 스택
+│  ├─ launchpad.rs, winkey.rs   # 앱 목록 화면·검색, Windows 키 감지
 │  ├─ panel.rs, system.rs     # 제어·알림 센터 화면, 시스템 값 읽고 쓰기
 │  ├─ banner.rs, monitor.rs   # 알림 배너 위치, 모니터·배경화면 밝기와 흐린 조각
 │  ├─ preview.rs       # 디버그 빌드 전용 `--preview` 화면 미리보기
@@ -29,9 +31,9 @@ crates/
 │  ├─ icons.rs         # 탐색기의 아이콘 추출 호출을 팩으로 돌리기
 │  └─ xaml.rs, rules.rs       # 탐색기 XAML 속성 바꾸기·되돌리기
 └─ xtask/              # 서명 키, 아이콘, 설치 파일 만들기
-assets/                # 글꼴, 배경화면, 공개 키, icons(만든 결과)·icons-src(GPL 원본)
+assets/                # 글꼴, 배경화면, 공개 키, icons(만든 결과, dock은 앱 그림)·icons-src(GPL 원본)
 tools/icons.py         # icons-src → icons 변환
-tools/sandbox/, tools/vm/     # 화면 시험 단계(s1~s19), Hyper-V VM에서 실행
+tools/sandbox/, tools/vm/     # 화면 시험 단계(s1~s21), Hyper-V VM에서 실행
 docs/releases/         # 태그별 릴리스 글
 
 ### Flow
@@ -40,6 +42,7 @@ docs/releases/         # 태그별 릴리스 글
 - 설치: setup.exe → 설치 화면 → UAC → `--install-machine` → 재부팅 → 자동 시작
 - 업데이트: `--check-update` → 서명 확인 → `--finish-update` → 관리자 예약 작업 `--apply-update`
 - 신호등: 창 이벤트 → policy → 그 스레드에만 훅 → DLL이 창에 붙음 → WM_FRAME 응답 → 훅 해제
+- Launchpad: winkey 훅·Dock 칸 → WM_LAUNCHPAD → 셸 → launchpad
 - 아이콘: 셸 → 탐색기 창마다 DLL → 보조 프로세스 `--store-icons`가 저장 파일 채움 → 탐색기마다 새로 그림
 - 배포: `v*` 태그 → GitHub Actions → `cargo xtask pack` → Releases
 
@@ -66,4 +69,7 @@ docs/releases/         # 태그별 릴리스 글
 - 아이콘은 메모리에서만 바꾼다. 시스템 파일과 레지스트리 아이콘 값은 건드리지 않는다
 - Apple 로고는 메뉴 막대에만 쓴다. 제품 로고는 `Icon::Logo`다
 - Composition에 가우시안 흐림 효과를 넣으면 wuceffects.dll이 죽는다 (26100)
+- 키보드 훅은 Windows 키를 혼자 눌렀는지와 한/영 키만 본다. 입력을 저장하거나 기록하지 않는다
+- 키보드 원시 입력을 등록하면 우리 창이 앞일 때 훅이 불리지 않는다. 둘을 함께 쓰지 않는다
+- 사용자가 바꾼 Dock 배치는 업데이트로 덮어쓰지 않는다
 - 안티치트 우회 기능을 만들지 않는다

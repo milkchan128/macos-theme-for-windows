@@ -12,7 +12,8 @@
 
 ## 무엇이 바뀌나요
 
-- **Dock**: 기본 작업 표시줄을 대신합니다. 확대 효과, 드래그로 순서 바꾸기, 앱 고정, 자동 숨기기를 지원하고 모든 앱 아이콘을 같은 모양의 판 위에 올립니다.
+- **Dock**: 기본 작업 표시줄을 대신합니다. 아이콘은 새 Mac의 Dock과 같은 순서로 놓이고, 자주 쓰는 앱은 macOS 느낌의 아이콘으로 보입니다. 확대 효과, 드래그로 순서 바꾸기, 앱 고정, 최근 사용한 앱, 다운로드 스택, 자동 숨기기를 지원합니다.
+- **Launchpad**: Windows 키를 누르면 바로 열립니다. 글자를 치면 앱을 찾으며 한글은 초성만 쳐도 됩니다. 시작 메뉴는 `Ctrl + Esc`로 엽니다.
 - **메뉴 막대**: 시계, 소리, 네트워크, 배터리, 한/영 상태와 다른 앱의 트레이 아이콘을 보여 줍니다. 전체 화면 앱에서는 Dock과 함께 사라집니다.
 - **신호등 단추**: 창의 닫기·최소화·확대 단추를 빨강·노랑·초록으로 바꿉니다. 초록 단추에 잠시 머물면 화면 절반, 채우기 같은 배치 메뉴가 열립니다.
 - **파일 탐색기**: 탭 줄 왼쪽에 신호등을 넣고 도구 막대와 주소 표시줄을 같은 분위기로 다듬습니다.
@@ -37,6 +38,10 @@
 - 안티치트가 있는 게임을 실행하는 동안에는 새 창에 넣지 않습니다. 이미 붙은 앱은 그대로 둡니다. 탐지를 피하는 기능은 없으며 앞으로도 만들지 않습니다.
 - 직접 확인한 Windows 빌드에서만 켜집니다. 다른 빌드에서는 신호등, 파일 탐색기 꾸미기, 시스템 아이콘만 꺼지고 나머지는 그대로 동작합니다.
 - **설정 > 윈도우**에서 기능을 끄거나 앱을 제외할 수 있습니다. 끄면 열려 있는 창도 바로 원래 모습으로 돌아옵니다.
+
+### Windows 키
+
+Windows 키만 눌렀다 떼면 Launchpad가 열리고, `Win + E` 같은 조합은 그대로 동작합니다. 이를 알아보려고 키보드 신호를 살펴보지만, 어떤 키를 눌렀는지 저장하거나 보내지 않습니다. 전체 화면 앱을 쓰는 동안이나 관리자 권한으로 실행한 창이 앞에 있을 때는 시작 메뉴가 열립니다. **설정 > Dock**에서 끌 수 있습니다.
 
 ## 설치
 
@@ -78,7 +83,7 @@ cargo xtask pack        # dist에 설치 파일을 만듭니다
 
 ## 라이선스
 
-프로그램은 [MIT](LICENSE)입니다. 시스템 아이콘(`assets/icons`, `assets/icons-src`)은 [GPL-3.0](assets/icons-src/COPYING)이며, 함께 배포하는 오픈 소스는 [THIRD-PARTY.md](THIRD-PARTY.md)에 있습니다.
+프로그램은 [MIT](LICENSE)입니다. 시스템 아이콘과 Dock 앱 아이콘(`assets/icons`, `assets/icons-src`)은 [GPL-3.0](assets/icons-src/COPYING)이며, 함께 배포하는 오픈 소스는 [THIRD-PARTY.md](THIRD-PARTY.md)에 있습니다.
 
 ---
 
@@ -86,9 +91,11 @@ cargo xtask pack        # dist에 설치 파일을 만듭니다
 
 **Unofficial.** Not affiliated with Apple Inc. or Microsoft, and it contains none of their fonts, icons or wallpapers.
 
-It replaces the Windows taskbar with a Dock and a menu bar, adds Control Center and Notification Center, puts traffic-light buttons on app windows, restyles File Explorer, swaps system icons for the macOS-style [MacTahoe](https://github.com/vinceliuice/MacTahoe-icon-theme) set (or a 7TSP pack you import), and applies a matching system font and wallpaper. It comes with its own settings app and signed automatic updates.
+It replaces the Windows taskbar with a Dock and a menu bar, opens a searchable Launchpad with the Windows key, adds Control Center and Notification Center, puts traffic-light buttons on app windows, restyles File Explorer, swaps system icons for the macOS-style [MacTahoe](https://github.com/vinceliuice/MacTahoe-icon-theme) set (or a 7TSP pack you import), and applies a matching system font and wallpaper. It comes with its own settings app and signed automatic updates.
 
 The traffic lights work by loading a small DLL into ordinary apps. Games, anti-cheat and security software, elevated apps and 32-bit apps are left alone, and nothing new is injected while an anti-cheat game is running. This feature only turns on for Windows builds that have been checked. You can turn it off or exclude apps in **Settings > Windows**.
+
+The Windows key opens Launchpad only when pressed on its own, so shortcuts such as `Win + E` keep working, and `Ctrl + Esc` opens the Start menu. The app watches the keyboard to tell these apart but never stores or sends what you type. Full-screen apps and windows running as administrator still get the Start menu. You can turn this off in **Settings > Dock**.
 
 **Requirements:** Windows 11 version 24H2 or later, x64.
 
