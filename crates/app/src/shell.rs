@@ -29,7 +29,7 @@ pub const WM_STOP: u32 = WM_APP + 2;
 pub const WM_STATUS: u32 = WM_APP + 3;
 /// 열려 있는 패널이 보여 줄 상태가 바뀌었다.
 pub const WM_PANEL: u32 = WM_APP + 4;
-/// 제목 표시줄 DLL의 응답. wParam은 창, lParam은 붙음(1)·떨어짐(0)
+/// 제목 표시줄 DLL의 응답. wParam은 창, lParam은 붙음(1)·떨어짐(0)·창 배치 메뉴 요청(2)·아이콘팩 붙음(3). 저장된 아이콘이 준비되면 우리 셸이 4를 보낸다.
 pub const WM_FRAME: u32 = WM_APP + 5;
 
 const T_SYNC: usize = 1;
@@ -260,7 +260,9 @@ impl Shell {
     fn dress(&self, cfg: &Config, dark: bool) {
         let mut f = self.frames.borrow_mut();
         if f.as_ref().is_some_and(|f| f.same(cfg)) {
-            f.as_mut().unwrap().recolor(dark);
+            let f = f.as_mut().unwrap();
+            f.recolor(dark);
+            f.set_icons(cfg);
             return;
         }
         if f.take().is_some() {
@@ -268,6 +270,7 @@ impl Shell {
         }
         *f = Frames::start(cfg, dark);
         if let Some(f) = &*f {
+            f.set_icons(cfg);
             f.all();
         }
     }
@@ -486,6 +489,8 @@ impl Shell {
                         match lp.0 {
                             0 => f.gone(w),
                             1 => f.done(w),
+                            3 => f.icons_done(w),
+                            4 => f.icons_stored(),
                             _ => {}
                         }
                     }
@@ -497,7 +502,12 @@ impl Shell {
                 WM_RELOAD => self.reload(),
                 WM_STOP | WM_CLOSE => PostQuitMessage(0),
                 // 로그아웃 때 작업 표시줄 설정을 원래대로 남겨 둔다.
-                WM_ENDSESSION if wp.0 != 0 => taskbar::restore(crate::state::original_autohide()),
+                WM_ENDSESSION if wp.0 != 0 => {
+                    taskbar::restore(crate::state::original_autohide());
+                    if !self.cfg.borrow().autostart {
+                        crate::icons::flush();
+                    }
+                }
                 m if m == self.taskbar_created => {
                     // 우리가 보낸 알림이 아니면 탐색기가 다시 시작된 것이다.
                     if !self.quiet.get() {

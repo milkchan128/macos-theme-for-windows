@@ -324,7 +324,11 @@ impl Dock {
         let k = self.monitor.scale * self.mag / self.size;
         let brush = match kind {
             Kind::App(e) => {
-                let px: Option<Pixels> = e.own_icon.is_none().then(|| apps::icon(&e.launch)).flatten();
+                let px: Option<Pixels> = match e.own_icon {
+                    Some(_) => None,
+                    None if crate::policy::is_explorer(&e.launch) => crate::icons::folder().or_else(|| apps::icon(&e.launch)),
+                    None => apps::icon(&e.launch),
+                };
                 gfx().paint(self.size, self.size, k, |c| match e.own_icon {
                     Some(f) => f(c, self.size),
                     None => apps::draw_plate(c, px.as_ref(), self.size, &self.theme),

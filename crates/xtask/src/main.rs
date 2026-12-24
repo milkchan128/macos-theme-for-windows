@@ -89,7 +89,12 @@ fn logo_png(size: u32) -> Result<Vec<u8>, Box<dyn Error>> {
 fn pack(exe: &str, dll: &str) -> Result<(), Box<dyn Error>> {
     let version = env!("CARGO_PKG_VERSION");
     let mut files: archive::Files = vec![("version".into(), version.into())];
-    for dir in ["fonts", "wallpapers"] {
+    let mut dirs = vec!["fonts".to_string(), "wallpapers".into()];
+    for e in fs::read_dir("assets/icons")? {
+        dirs.push(format!("icons/{}", e?.file_name().to_string_lossy()));
+    }
+    dirs.sort();
+    for dir in dirs {
         let mut all: Vec<_> = fs::read_dir(format!("assets/{dir}"))?.collect::<Result<Vec<_>, _>>()?;
         all.sort_by_key(|e| e.file_name());
         for e in all {
@@ -101,6 +106,7 @@ fn pack(exe: &str, dll: &str) -> Result<(), Box<dyn Error>> {
     for f in ["LICENSE", "THIRD-PARTY.md"] {
         files.push((f.into(), fs::read(f)?));
     }
+    files.push(("icons/COPYING".into(), fs::read("assets/icons-src/COPYING")?));
     let setup = archive::append(&fs::read(exe)?, &files)?;
     fs::create_dir_all("dist")?;
     fs::write(format!("dist/{SETUP}"), &setup)?;

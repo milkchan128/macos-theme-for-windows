@@ -24,6 +24,7 @@ pub enum Icon {
     Search,
     Warning,
     Window,
+    Folder,
     Bluetooth,
     Moon,
     Sun,
@@ -122,6 +123,7 @@ impl Icon {
                 line(r#"<rect x="3" y="4.500" width="18" height="15" rx="3"/><path d="M3 10h18"/>"#),
                 solid(r#"<circle cx="6.500" cy="7.300" r="1"/><circle cx="9.700" cy="7.300" r="1"/><circle cx="12.900" cy="7.300" r="1"/>"#)
             ),
+            Self::Folder => line(r#"<path d="M3 7.500A2.500 2.500 0 0 1 5.500 5h3.300a2 2 0 0 1 1.500.700l1.200 1.300h7A2.500 2.500 0 0 1 21 9.500v7a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 16.500zM3 10.500h18"/>"#),
             Self::Bluetooth => line(r#"<path d="M7 8l10 8-5 4.500V3.500L17 8 7 16"/>"#),
             Self::Moon => solid(r#"<path d="M20 14.300A8.600 8.600 0 0 1 9.700 4a.7.7 0 0 0-1-.8A9.400 9.400 0 1 0 20.800 15.300a.7.7 0 0 0-.8-1z"/>"#),
             Self::Sun => format!(

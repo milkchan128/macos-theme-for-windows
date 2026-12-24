@@ -1,6 +1,7 @@
 //! 다른 프로그램의 창에 신호등 제목 표시줄을 입히는 DLL.
 //! 원래 창의 스타일과 배치는 바꾸지 않는다. 제목 표시줄 자리를 같은 스레드의 창으로 덮고, 누르는 위치만 바꿔 알려 준다.
 mod draw;
+mod icons;
 mod rules;
 mod sub;
 mod xaml;
@@ -22,6 +23,9 @@ const ID: usize = 0x4D54_4657;
 const ATTACH: usize = 1;
 const DETACH: usize = 2;
 const RECOLOR: usize = 3;
+const ICONS: usize = 4;
+const ICONS_OFF: usize = 5;
+const ICONS_NEW: usize = 6;
 /// 파일 탐색기 탭 줄의 높이
 const TABS: f32 = 42.0;
 const T_SETTLE: usize = 1;
@@ -29,7 +33,7 @@ const T_MENU: usize = 2;
 const T_FRESH: usize = 3;
 /// 0.7초마다 다시 살펴볼 횟수. 8초쯤 이어지므로 시작 화면이 긴 앱도 따라간다.
 const FRESH: u8 = 12;
-/// 셸이 받는 응답. wParam은 창 핸들, lParam은 떨어짐(0)·붙음(1)·창 배치 메뉴 요청(2)
+/// 셸이 받는 응답. wParam은 창 핸들, lParam은 떨어짐(0)·붙음(1)·창 배치 메뉴 요청(2)·아이콘팩 붙음(3)
 const WM_FRAME: u32 = WM_APP + 5;
 
 /// 창의 실제 영역 `from`을 기준으로 잰 좌표를, 앱이 보는 영역 `to` 기준으로 옮긴다.
@@ -73,9 +77,15 @@ pub extern "system" fn frame_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
     if code == HC_ACTION as i32 {
         guard((), || unsafe {
             if let Some(m) = (lp.0 as *const MSG).as_ref()
-                && m.message == message()
-                && m.wParam.0 == ATTACH {
-                    attach(m.hwnd, m.lParam);
+                && m.message == message() {
+                    match m.wParam.0 {
+                        ATTACH => attach(m.hwnd, m.lParam),
+                        ICONS => {
+                            icons::attach(m.hwnd, m.lParam);
+                            reply(m.hwnd, 3);
+                        }
+                        _ => {}
+                    }
                 }
         });
     }
@@ -116,16 +126,20 @@ struct Frame {
     shown: Option<(Look, String, RECT, u32)>,
 }
 
+/// 붙었는지 떨어졌는지 셸에 알린다.
+fn reply(owner: HWND, what: isize) {
+    unsafe {
+        if let Ok(h) = FindWindowW(w!("MacThemeHub"), None) {
+            let _ = PostMessageW(Some(h), WM_FRAME, WPARAM(owner.0 as usize), LPARAM(what));
+        }
+    }
+}
+
 fn attach(owner: HWND, look: LPARAM) {
     unsafe {
-        let reply = || {
-            if let Ok(h) = FindWindowW(w!("MacThemeHub"), None) {
-                let _ = PostMessageW(Some(h), WM_FRAME, WPARAM(owner.0 as usize), LPARAM(1));
-            }
-        };
         let mut data = 0;
         if GetWindowSubclass(owner, owner_proc, ID, &mut data) {
-            return reply();
+            return reply(owner, 1);
         }
         let class = w!("MacThemeTitleBar");
         let inst = HINSTANCE(module(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT).0);
@@ -179,7 +193,7 @@ fn attach(owner: HWND, look: LPARAM) {
         if mode != Mode::Tabs {
             SetTimer(Some(strip), T_FRESH, 700, None);
         }
-        reply();
+        reply(owner, 1);
     }
 }
 
@@ -196,9 +210,7 @@ unsafe fn detach(frame: *mut Frame) {
         }
         SetWindowLongPtrW(f.strip, GWLP_USERDATA, 0);
         let _ = DestroyWindow(f.strip);
-        if let Ok(h) = FindWindowW(w!("MacThemeHub"), None) {
-            let _ = PostMessageW(Some(h), WM_FRAME, WPARAM(f.owner.0 as usize), LPARAM(0));
-        }
+        reply(f.owner, 0);
         // 지금 이 함수도 DLL 안에 있으므로, 모두 빠져나간 뒤에 다른 스레드가 DLL을 내린다.
         let _ = CreateThread(None, 0, Some(release), None, Default::default(), None);
     }
@@ -621,7 +633,8 @@ unsafe extern "system" fn owner_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, 
                 _ => {}
             }
         });
-        return LRESULT(0);
+        // 같은 창에 붙은 아이콘 쪽도 받아야 한다.
+        return next();
     }
     if unsafe { (*frame).mode } == Mode::Cover {
         return unsafe { cover_proc(frame, h, msg, wp, lp) };

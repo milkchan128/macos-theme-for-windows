@@ -40,6 +40,24 @@ impl Accent {
     }
 }
 
+/// 폴더, 드라이브, 휴지통 같은 시스템 아이콘
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, Default)]
+pub enum Icons {
+    #[default]
+    Mac,
+    /// 사용자가 불러온 7TSP 팩
+    Pack,
+    Windows,
+}
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct IconPack {
+    /// 화면에 보여 줄 이름
+    pub name: String,
+    /// 팩을 풀어 둔 폴더 이름
+    pub id: String,
+}
+
 /// Dock에 고정한 앱.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -74,6 +92,8 @@ pub struct Config {
     pub titlebar_exclude: Vec<String>,
     /// 파일 탐색기 창을 꾸민다.
     pub explorer: bool,
+    pub icons: Icons,
+    pub icon_pack: Option<IconPack>,
     /// Windows 알림 배너를 오른쪽 위로 옮긴다.
     pub banners_top: bool,
     pub auto_update: bool,
@@ -99,6 +119,8 @@ impl Default for Config {
             titlebars: true,
             titlebar_exclude: vec![],
             explorer: true,
+            icons: Icons::Mac,
+            icon_pack: None,
             banners_top: true,
             auto_update: true,
             autostart: true,
@@ -125,6 +147,8 @@ impl Config {
         self.glass_tint = fix(self.glass_tint, 0.0, 1.0, 0.35);
         self.dock_size = fix(self.dock_size, 32.0, 96.0, 52.0);
         self.dock_magnify_size = fix(self.dock_magnify_size, self.dock_size, 128.0, 80.0);
+        // 폴더 이름은 우리가 만든 16진수만 쓴다. 다른 값이면 엉뚱한 폴더를 가리킬 수 있다.
+        self.icon_pack = self.icon_pack.filter(|p| !p.id.is_empty() && p.id.chars().all(|c| c.is_ascii_hexdigit()));
         self
     }
     /// 쓰는 도중 꺼져도 기존 파일이 남도록 임시 파일을 거쳐 바꾼다.

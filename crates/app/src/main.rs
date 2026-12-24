@@ -6,6 +6,7 @@ mod banner;
 mod dock;
 mod fonts;
 mod frames;
+mod icons;
 mod install;
 mod menu;
 mod menubar;
@@ -48,6 +49,7 @@ fn main() {
         Some("--uninstall") => setup::uninstall(),
         Some("--check-update") => update::background(),
         Some("--finish-update") => update::finish(),
+        Some("--store-icons") => icons::store(args.get(1).map_or("", String::as_str)),
         // 아래 다섯은 관리자 권한으로 실행된다.
         Some("--install-machine") => install::install(&args[1..]),
         Some("--uninstall-machine") => install::uninstall(&args[1..]),

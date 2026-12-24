@@ -1,7 +1,7 @@
 //! 설정 앱. 셸과 다른 프로세스로 떠서, 닫으면 메모리를 모두 돌려준다.
 use crate::ui::{Page, Tail, Ui, action, row};
-use crate::{fonts, install, policy, shell, state, update, watchdog};
-use kit::config::{Accent, Appearance, Config};
+use crate::{fonts, icons as packs, install, policy, shell, state, update, watchdog};
+use kit::config::{Accent, Appearance, Config, IconPack, Icons};
 use kit::gfx::{Rgba, rect};
 use kit::i18n::t;
 use kit::icons::{self, Icon};
@@ -22,13 +22,14 @@ const WM_PAGE: u32 = WM_APP + 30;
 /// 뒤에서 돌던 작업의 상태가 바뀌었다.
 const WM_REFRESH: u32 = WM_APP + 31;
 
-fn pages() -> [(&'static str, Icon, u32, &'static str); 8] {
+fn pages() -> [(&'static str, Icon, u32, &'static str); 9] {
     [
         ("general", Icon::Gear, 0x8E8E93, t("일반", "General")),
         ("appearance", Icon::Palette, 0x5E5CE6, t("모양", "Appearance")),
         ("dock", Icon::Dock, 0x0A7AFF, "Dock"),
         ("menubar", Icon::MenuBar, 0x32ADE6, t("메뉴 막대", "Menu Bar")),
         ("windows", Icon::Window, 0xFF9F0A, t("윈도우", "Windows")),
+        ("icons", Icon::Folder, 0x30A9DE, t("아이콘", "Icons")),
         ("fonts", Icon::Text, 0xF0603A, t("글꼴", "Fonts")),
         ("update", Icon::Update, 0x34C759, t("소프트웨어 업데이트", "Software Update")),
         ("about", Icon::Info, 0x7D7D82, t("정보", "About")),
@@ -119,8 +120,9 @@ fn show(ui: &Rc<Ui>, slide: bool) {
             2 => dock(&mut p, &c),
             3 => menubar(&mut p, &c),
             4 => windows(&mut p, &c),
-            5 => font_page(&mut p),
-            6 => update_page(&mut p, &c),
+            5 => icon_page(&mut p, &c),
+            6 => font_page(&mut p),
+            7 => update_page(&mut p, &c),
             _ => about(&mut p),
         }
     };
@@ -325,7 +327,7 @@ fn windows(p: &mut Page, c: &Config) -> Result<()> {
         Tail::Button(
             t("앱 추가…", "Add App…").into(),
             action(|ui, _| {
-                if let Some(f) = pick_exe(ui.window.hwnd) {
+                if let Some(f) = pick_file(ui.window.hwnd, t("프로그램", "Programs"), w!("*.exe")).and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned())) {
                     edit(|c| {
                         if !c.titlebar_exclude.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
                             c.titlebar_exclude.push(f);
@@ -342,20 +344,77 @@ fn windows(p: &mut Page, c: &Config) -> Result<()> {
         "While a game with anti-cheat is running, newly opened windows are left alone too. You can also right-click an app in the Dock.",
     ))
 }
-fn pick_exe(owner: HWND) -> Option<String> {
+fn pick_file(owner: HWND, kind: &str, pattern: PCWSTR) -> Option<std::path::PathBuf> {
     use kit::windows::Win32::System::Com::*;
     use kit::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use kit::windows::Win32::UI::Shell::*;
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let name = HSTRING::from(t("프로그램", "Programs"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.exe") }]).ok()?;
+        let name = HSTRING::from(kind);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
         d.Show(Some(owner)).ok()?;
         let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let s = p.to_string().ok();
         CoTaskMemFree(Some(p.0.cast()));
-        std::path::Path::new(&s?).file_name().map(|n| n.to_string_lossy().into_owned())
+        s.map(Into::into)
     }
+}
+
+/// (불러오는 중, 마지막 오류)
+static PACK: Mutex<(bool, Option<String>)> = Mutex::new((false, None));
+
+fn icon_page(p: &mut Page, c: &Config) -> Result<()> {
+    if !policy::verified() {
+        return p.group(vec![row(t("시스템 아이콘", "System Icons"), Tail::Value(t("지원하지 않는 Windows 버전", "Unsupported Windows version").into()))]);
+    }
+    let kinds = [Icons::Mac, Icons::Pack, Icons::Windows];
+    let has = c.icon_pack.is_some();
+    p.group(vec![
+        row(
+            t("시스템 아이콘", "System Icons"),
+            Tail::Segments(
+                vec!["macOS", t("7TSP 팩", "7TSP Pack"), "Windows"],
+                kinds.iter().position(|k| *k == c.icons).unwrap_or(0),
+                action(move |ui, v| {
+                    let k = kinds[v as usize];
+                    if k == Icons::Pack && !has {
+                        import_pack(ui);
+                    } else {
+                        edit(|c| c.icons = k);
+                    }
+                    show(ui, false);
+                }),
+            ),
+        )
+        .note(t("폴더, 드라이브, 휴지통, 문서 아이콘에 적용됩니다. 시스템 파일은 바꾸지 않습니다.", "Applies to folders, drives, the Recycle Bin and documents. No system files are changed.")),
+    ])?;
+    let s = PACK.lock().unwrap();
+    let tail = if s.0 { Tail::Value(t("불러오는 중…", "Importing…").into()) } else { Tail::Button(t("불러오기…", "Import…").into(), action(|ui, _| import_pack(ui))) };
+    let name = c.icon_pack.as_ref().map_or(t("7TSP 아이콘팩", "7TSP Icon Pack"), |p| &p.name);
+    p.group(vec![row(name, tail).note(t("받아 둔 7TSP 팩(.7z)을 고르세요. 그림만 꺼내 쓰고, 팩 안의 프로그램은 실행하지 않습니다.", "Choose a 7TSP pack (.7z) you downloaded. Only its images are used; nothing in it is run."))])?;
+    if let Some(e) = &s.1 {
+        p.note(e)?;
+    }
+    p.note(t("이미 열려 있던 폴더 창의 큰 아이콘은 창을 닫았다 열면 바뀝니다.", "Large icons in folder windows that were already open change when you reopen them."))
+}
+fn import_pack(ui: &Ui) {
+    let Some(f) = pick_file(ui.window.hwnd, t("7TSP 아이콘팩", "7TSP icon packs"), w!("*.7z;*.zip")) else { return };
+    *PACK.lock().unwrap() = (true, None);
+    background(ui, move |refresh| {
+        refresh();
+        let r = packs::import(&f);
+        let mut s = PACK.lock().unwrap();
+        s.0 = false;
+        match r {
+            Ok((id, n)) => {
+                kit::log(&format!("아이콘팩을 불러왔습니다: {n}개"));
+                let name = f.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                edit(|c| (c.icons, c.icon_pack) = (Icons::Pack, Some(IconPack { name, id: id.clone() })));
+                packs::tidy(&id);
+            }
+            Err(e) => s.1 = Some(e),
+        }
+    });
 }
 
 struct FontState {
@@ -496,7 +555,7 @@ fn about(p: &mut Page) -> Result<()> {
         ),
     ])?;
     p.note(t(
-        "MLKC-STUDIO가 만든 비공식 테마입니다. Apple Inc. 또는 Microsoft와 관련이 없으며, 두 회사의 글꼴·아이콘·배경화면을 포함하지 않습니다.",
-        "An unofficial theme by MLKC-STUDIO. Not affiliated with Apple Inc. or Microsoft, and it contains none of their fonts, icons or wallpapers.",
+        "MLKC-STUDIO가 만든 비공식 테마입니다. Apple Inc. 또는 Microsoft와 관련이 없으며, 두 회사의 글꼴·아이콘·배경화면을 포함하지 않습니다. Apple 로고는 Apple Inc.의 상표입니다.",
+        "An unofficial theme by MLKC-STUDIO. Not affiliated with Apple Inc. or Microsoft, and it contains none of their fonts, icons or wallpapers. The Apple logo is a trademark of Apple Inc.",
     ))
 }

@@ -86,6 +86,7 @@ pub fn run(autostart: bool) -> i32 {
         let cfg = Config::load();
         if autostart {
             if !cfg.autostart {
+                crate::icons::flush();
                 return 0;
             }
             if cfg.auto_update && update::staged().is_some() {
@@ -101,6 +102,7 @@ pub fn run(autostart: bool) -> i32 {
 
         let mut shell = if state::flag(state::SAFE_MODE) {
             kit::log("지난번에 연속으로 실패해 꺼진 상태로 시작합니다");
+            crate::icons::flush();
             None
         } else {
             child("--shell")
