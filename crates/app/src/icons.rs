@@ -27,10 +27,10 @@ pub fn dir(c: &Config) -> Option<PathBuf> {
     }
     .filter(|d| d.is_dir() && crate::policy::verified())
 }
-/// Dock의 파일 탐색기에 쓸, 지금 팩의 폴더 그림
-pub fn folder() -> Option<crate::apps::Pixels> {
-    let ico = std::fs::read(dir(&Config::load())?.join("imageres.dll").join("3.ico")).ok()?;
-    let data = kit::image::cover_bytes(&largest(&ico)?, 256, 256).log("폴더 그림")?;
+/// Dock에 쓸, 지금 팩의 그림. 번호는 imageres.dll의 아이콘 번호다.
+pub fn picture(id: u32) -> Option<crate::apps::Pixels> {
+    let ico = std::fs::read(dir(&Config::load())?.join("imageres.dll").join(format!("{id}.ico"))).ok()?;
+    let data = kit::image::cover_bytes(&largest(&ico)?, 256, 256).log("Dock 그림")?;
     Some(crate::apps::Pixels { data, w: 256, h: 256 })
 }
 

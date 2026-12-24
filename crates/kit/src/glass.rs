@@ -23,6 +23,7 @@ pub struct Glass {
 }
 
 /// 유리 뒤에 까는 흐린 배경화면 조각(BGRA). Windows가 뒤 배경을 흐려 주지 못하는 PC에서 쓴다.
+#[derive(Clone)]
 pub struct Still {
     pub px: Vec<u8>,
     pub w: u32,

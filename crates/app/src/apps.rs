@@ -104,7 +104,7 @@ pub fn is_app_window(hwnd: HWND) -> bool {
         GetWindowTextLengthW(hwnd) > 0 && !cloaked(hwnd) && !matches!(class_name(hwnd).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
     }
 }
-fn cloaked(hwnd: HWND) -> bool {
+pub fn cloaked(hwnd: HWND) -> bool {
     let mut c = 0u32;
     unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut c).cast(), 4) }.is_ok() && c != 0
 }
@@ -124,6 +124,10 @@ pub fn windows() -> Vec<HWND> {
 /// 앱이 어디서 왔는지에 상관없이 셸 항목으로 바꾼다.
 fn shell_item(launch: &str) -> Option<IShellItem2> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(launch), None) }.ok()
+}
+
+pub fn exists(launch: &str) -> bool {
+    shell_item(launch).is_some()
 }
 
 pub fn launch_target(id: &Identity) -> String {
@@ -147,7 +151,13 @@ pub fn display_name(launch: &str) -> String {
     named.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(fallback)
 }
 
+/// 설치된 앱을 모아 보여 주는 Launchpad 칸
+pub const APPS: &str = "mtw:apps";
+
 pub fn launch(target: &str, args: &str) {
+    if target == APPS {
+        return crate::shell::launchpad();
+    }
     kit::log(&format!("실행: {target}"));
     unsafe {
         let args = HSTRING::from(args);
@@ -201,25 +211,6 @@ fn resolve_link(p: &Path) -> Option<Pin> {
         }
     }
 }
-/// 고정 목록이 비어 있는 PC에서 처음 보여 줄 앱.
-pub fn default_pins() -> Vec<Pin> {
-    let win = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let mut v = vec![Pin { launch: format!(r"{win}\explorer.exe"), aumid: Some("Microsoft.Windows.Explorer".into()), ..Default::default() }];
-    for a in taskbar_pins() {
-        let id = Identity::of_pin(&a);
-        if !v.iter().any(|p| Identity::of_pin(p).same(&id)) {
-            v.push(a);
-        }
-    }
-    for a in ["MSEdge", "Microsoft.WindowsStore_8wekyb3d8bbwe!App", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"] {
-        let p = Pin { launch: format!(r"shell:AppsFolder\{a}"), aumid: Some(a.into()), ..Default::default() };
-        if v.len() < 8 && shell_item(&p.launch).is_some() && !v.iter().any(|q| Identity::of_pin(q).same(&Identity::of_pin(&p))) {
-            v.push(p);
-        }
-    }
-    v
-}
-
 pub fn trash_full() -> bool {
     let mut i = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
     unsafe { SHQueryRecycleBinW(None, &mut i) }.is_ok() && i.i64NumItems > 0
@@ -264,7 +255,7 @@ pub fn icon(launch: &str) -> Option<Pixels> {
     unsafe {
         let f: IShellItemImageFactory = shell_item(launch)?.cast().ok()?;
         let bmp = f.GetImage(SIZE { cx: 256, cy: 256 }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK).ok()?;
-        let px = bitmap_pixels(bmp);
+        let px = bitmap_pixels(bmp).map(unframe);
         let _ = DeleteObject(HGDIOBJ(bmp.0));
         if let Some(id) = launch.strip_prefix(r"shell:AppsFolder\")
             && px.as_ref().is_some_and(plated)
@@ -273,6 +264,66 @@ pub fn icon(launch: &str) -> Option<Pixels> {
             }
         px
     }
+}
+/// 시작 메뉴에 있는 모든 앱의 (이름, 앱 ID)
+pub fn installed() -> Vec<(String, String)> {
+    let list = || -> Result<Vec<(String, String)>> {
+        unsafe {
+            let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+            let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+            let mut v = vec![];
+            loop {
+                let mut one = [None];
+                if items.Next(&mut one, None).is_err() {
+                    break;
+                }
+                let [Some(i)] = one else { break };
+                let text = |k| i.GetDisplayName(k).ok().and_then(take);
+                if let (Some(n), Some(id)) = (text(SIGDN_NORMALDISPLAY), text(SIGDN_PARENTRELATIVEPARSING)) {
+                    v.push((n, id));
+                }
+            }
+            Ok(v)
+        }
+    };
+    list().unwrap_or_else(|e| {
+        kit::log(&format!("앱 목록: {e}"));
+        vec![]
+    })
+}
+/// 가로세로를 절반으로 줄인다. 여러 앱의 그림을 들고 있을 때 메모리를 아낀다.
+pub fn half(p: Pixels) -> Pixels {
+    if p.w < 256 || p.h < 256 {
+        return p;
+    }
+    let (w, h) = (p.w / 2, p.h / 2);
+    let at = |x: u32, y: u32, c: usize| p.data[((y * p.w + x) * 4) as usize + c] as u32;
+    let data = (0..h).flat_map(|y| (0..w).flat_map(move |x| (0..4).map(move |c| (x * 2, y * 2, c)))).map(|(x, y, c)| ((at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c)) / 4) as u8).collect();
+    Pixels { data, w, h }
+}
+/// 파일 내용의 미리 보기. 없으면 파일 아이콘.
+pub fn thumbnail(path: &Path, size: i32) -> Option<Pixels> {
+    unsafe {
+        let f: IShellItemImageFactory = shell_item(&path.to_string_lossy())?.cast().ok()?;
+        let bmp = f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT).ok()?;
+        let px = bitmap_pixels(bmp);
+        let _ = DeleteObject(HGDIOBJ(bmp.0));
+        px
+    }
+}
+/// 작은 아이콘만 가진 앱이면 Windows가 큰 네모 테두리 한가운데에 아이콘을 작게 넣어 준다. 그 테두리를 지운다.
+fn unframe(mut p: Pixels) -> Pixels {
+    let (w, h) = (p.w, p.h);
+    let depth = |i: usize| {
+        let (x, y) = (i as u32 % w, i as u32 / w);
+        x.min(y).min(w - 1 - x).min(h - 1 - y)
+    };
+    let (line, core) = (w.min(h) / 32, w.min(h) / 5);
+    let px = p.data.as_chunks_mut::<4>().0;
+    if px.iter().enumerate().all(|(i, c)| !(line..core).contains(&depth(i)) || c[3] < 24) {
+        px.iter_mut().enumerate().filter(|(i, _)| depth(*i) < line).for_each(|(_, c)| *c = [0; 4]);
+    }
+    p
 }
 /// 일부 Windows 빌드는 스토어 앱 아이콘을 단색 판 한가운데에 작게 올려서 준다.
 fn plated(p: &Pixels) -> bool {
@@ -316,12 +367,15 @@ pub fn shape(p: &Pixels) -> Option<Shape> {
 
 /// `size` DIP 정사각형 안에 둥근 사각형 판과 아이콘을 그린다.
 pub fn draw_plate(c: &Canvas, px: Option<&Pixels>, size: f32, theme: &Theme) -> Result<()> {
-    let m = size * 0.07;
+    // `icons\dock`의 그림과 같은 여백
+    let m = size * 0.0625;
     let r = rect(m, m, size - m * 2.0, size - m * 2.0);
     let side = size - m * 2.0;
     let geo: ID2D1Geometry = c.squircle(r)?.cast()?;
     let info = px.and_then(shape);
-    let dark = theme.dark && info.is_none_or(|s| s.luma > 0.28);
+    // 흰 로고는 흰 판에 묻히므로 어두운 판에 올린다.
+    let white = info.is_some_and(|s| !s.filled && s.luma > 0.93);
+    let dark = white || theme.dark && info.is_none_or(|s| s.luma > 0.28);
     let (top, bottom) = if dark { (Rgba::hex(0x4A4A4F), Rgba::hex(0x2A2A2E)) } else { (Rgba::hex(0xFFFFFF), Rgba::hex(0xE6E7EB)) };
     let plate = c.gradient((0.0, m), (0.0, size - m), &[(0.0, top), (1.0, bottom)])?;
     unsafe { c.dc.FillGeometry(&geo, &plate, None) };
@@ -341,6 +395,12 @@ pub fn draw_plate(c: &Canvas, px: Option<&Pixels>, size: f32, theme: &Theme) -> 
     rim(c, &geo, size)
 }
 
+/// 판까지 그려져 있는 그림을 그대로 올린다.
+pub fn draw_whole(c: &Canvas, p: &Pixels, size: f32, k: f32) -> Result<()> {
+    let m = size * (1.0 - k) / 2.0;
+    c.draw_bitmap(&c.bitmap(&p.data, p.w, p.h)?, rect(m, m, size * k, size * k));
+    Ok(())
+}
 /// 아이콘 판 가장자리의 유리 하이라이트.
 pub fn rim(c: &Canvas, geo: &ID2D1Geometry, size: f32) -> Result<()> {
     let white = |a| Rgba::hexa(0xFFFFFF, a);
@@ -374,6 +434,13 @@ mod tests {
         assert!(plated(&image(&|x, y| if (24..40).contains(&x) && (24..40).contains(&y) { [0, 0, 0, 255] } else { blue })));
         assert!(!plated(&image(&|x, y| if (8..56).contains(&x) && (8..56).contains(&y) { [0, 0, 0, 255] } else { blue })));
         assert!(!plated(&image(&|_, _| [0; 4])));
+    }
+    #[test]
+    fn 작은_아이콘을_둘러싼_테두리만_지운다() {
+        let core = |x: i32, y: i32| (28..36).contains(&x) && (28..36).contains(&y);
+        let edge = |x: i32, y: i32| x == 0 || y == 0 || x == 63 || y == 63;
+        assert_eq!(shape(&unframe(image(|x, y| core(x, y) || edge(x, y)))).unwrap().bounds, (28, 28, 36, 36));
+        assert_eq!(shape(&unframe(image(|x, y| edge(x, y) || (x - 32).pow(2) + (y - 32).pow(2) < 900))).unwrap().bounds, (0, 0, 64, 64));
     }
     #[test]
     fn 웹_앱은_브라우저와_다른_앱으로_본다() {

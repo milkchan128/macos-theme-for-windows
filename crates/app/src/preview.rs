@@ -1,5 +1,5 @@
 //! 개발용 미리보기. 설치하거나 셸을 켜지 않고, 배경 그림 위에 메뉴 막대와 패널만 잠깐 띄워 그림 파일로 남긴다.
-//! `--preview <controls|notes> <light|dark> <배경.jpg> <결과.bgra> [배율]`. 배포 빌드에는 들어가지 않는다.
+//! `--preview <controls|notes|dock|fan|pad> <light|dark> <배경.jpg> <결과.bgra> [배율]`. 배포 빌드에는 들어가지 않는다.
 use crate::dock::Dock;
 use crate::menubar::MenuBar;
 use crate::shell::Entry;
@@ -50,7 +50,8 @@ fn show(a: &[String]) -> kit::windows::core::Result<()> {
     let [kind, mode, paper, out, ..] = a else { return Err(E_INVALIDARG.into()) };
     let scale: f32 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(1.0);
     let base = Monitor::all()[0];
-    let (w, h) = ((720.0 * scale) as i32, (760.0 * scale) as i32);
+    let wide = matches!(kind.as_str(), "dock" | "fan");
+    let (w, h) = ((if wide { 1280.0 } else { 720.0 } * scale) as i32, (760.0 * scale) as i32);
     let r = RECT { left: base.work.left, top: base.work.top, right: base.work.left + w, bottom: base.work.top + h };
     let mon = Monitor { rect: r, work: r, scale, ..base };
     let mut cfg = Config::default();
@@ -73,14 +74,40 @@ fn show(a: &[String]) -> kit::windows::core::Result<()> {
     let bar = MenuBar::new(mon, theme)?;
     bar.update(&cfg, "Finder", &status().unwrap_or_default(), &[]);
     let _ = unsafe { ShowWindow(bar.window.hwnd, SW_SHOWNA) };
-    let entries: Vec<Entry> = [r"C:\Windows\explorer.exe", r"shell:AppsFolder\MSEdge", r"shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App", r"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"]
+    let pins = crate::look::default_pins();
+    let open = |launch: &str| kit::config::Pin { launch: launch.into(), ..Default::default() };
+    let entries: Vec<Entry> = pins
         .iter()
-        .map(|l| Entry { key: l.to_string(), name: l.to_string(), launch: l.to_string(), args: String::new(), pinned: true, windows: vec![], id: Default::default(), own_icon: None })
+        .map(|p| (p.clone(), true))
+        .chain([(open(r"C:\Windows\System32\charmap.exe"), false), (open(r"C:\Windows\System32\mspaint.exe"), false)])
+        .enumerate()
+        .map(|(i, (p, pinned))| Entry { key: p.launch.clone(), name: p.launch.clone(), launch: p.launch.clone(), args: String::new(), pinned, windows: if i % 4 == 0 { vec![HWND::default()] } else { vec![] }, id: crate::apps::Identity::of_pin(&p), own_icon: None })
         .collect();
     let dock = Dock::new(mon, &cfg, theme)?;
     dock.sync(&entries, false);
     dock.set_visible(true);
-    panel::toggle(if kind == "notes" { Kind::Notes } else { Kind::Controls }, &mon, &theme);
+    match kind.as_str() {
+        "dock" => {}
+        "pad" => {
+            crate::launchpad::load();
+            pump(6000);
+            crate::launchpad::toggle(|_| 76.0, &theme);
+            pump(1500);
+            return shot(&base.rect, out);
+        }
+        // 고를 때까지 기다리는 화면이라 잠깐 뒤에 스스로 담는다.
+        "fan" => {
+            let (r, out) = (r, out.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1800));
+                let _ = shot(&r, &out);
+                crate::fan::close_any();
+            });
+            crate::fan::show(&crate::fan::load(), ((r.left + r.right) / 2 + (300.0 * scale) as i32, r.bottom - (100.0 * scale) as i32), &mon, &theme);
+            return Ok(());
+        }
+        _ => panel::toggle(if kind == "notes" { Kind::Notes } else { Kind::Controls }, &mon, &theme),
+    }
     pump(1500);
     shot(&r, out)
 }

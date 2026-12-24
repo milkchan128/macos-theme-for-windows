@@ -81,6 +81,10 @@ pub struct Config {
     pub dock_magnify_size: f32,
     pub dock_autohide: bool,
     pub dock_all_monitors: bool,
+    /// 고정하지 않은 앱을 닫은 뒤에도 Dock에 잠시 남겨 둔다.
+    pub dock_recents: bool,
+    /// 처음 배치를 정한 방식. 이전 버전에서 온 설정은 0이다.
+    pub dock_layout: u32,
     /// 비어 있으면 첫 실행에서 기존 작업 표시줄 고정 목록을 가져온다.
     pub dock_pins: Option<Vec<Pin>>,
     pub menubar_date: bool,
@@ -112,6 +116,8 @@ impl Default for Config {
             dock_magnify_size: 80.0,
             dock_autohide: false,
             dock_all_monitors: false,
+            dock_recents: true,
+            dock_layout: 0,
             dock_pins: None,
             menubar_date: true,
             menubar_seconds: false,

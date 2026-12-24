@@ -31,6 +31,8 @@ pub const WM_STATUS: u32 = WM_APP + 3;
 pub const WM_PANEL: u32 = WM_APP + 4;
 /// 제목 표시줄 DLL의 응답. wParam은 창, lParam은 붙음(1)·떨어짐(0)·창 배치 메뉴 요청(2)·아이콘팩 붙음(3). 저장된 아이콘이 준비되면 우리 셸이 4를 보낸다.
 pub const WM_FRAME: u32 = WM_APP + 5;
+/// wParam 0은 Launchpad를 여닫고, 1은 앱 목록이 달라졌다는 알림이다.
+pub const WM_LAUNCHPAD: u32 = WM_APP + 6;
 
 const T_SYNC: usize = 1;
 const T_CLOCK: usize = 2;
@@ -59,7 +61,34 @@ impl PartialEq for Entry {
     }
 }
 
+/// 닫은 뒤에도 Dock에 남겨 둘 앱 수. macOS와 같다.
+const RECENTS: usize = 3;
+/// 지난번 목록과 지금 열린 앱을 합친다. 닫힌 앱은 최근에 연 `keep`개만 남긴다.
+fn recents(old: Vec<Entry>, mut open: Vec<Entry>, pinned: impl Fn(&Entry) -> bool, keep: usize) -> Vec<Entry> {
+    let mut v: Vec<Entry> = vec![];
+    for mut e in old.into_iter().filter(|e| !pinned(e)) {
+        match open.iter().position(|o| o.id.same(&e.id)) {
+            Some(i) => v.push(open.remove(i)),
+            None if e.id.exe.as_deref().is_some_and(is_self) => {}
+            None => {
+                e.windows.clear();
+                v.push(e);
+            }
+        }
+    }
+    v.extend(open);
+    let closed = v.iter().filter(|e| e.windows.is_empty()).count();
+    let mut drop = closed.saturating_sub(keep);
+    v.retain(|e| !(e.windows.is_empty() && drop > 0 && { drop -= 1; true }));
+    v
+}
+fn is_self(exe: &str) -> bool {
+    std::env::current_exe().is_ok_and(|p| p.as_os_str().eq_ignore_ascii_case(exe))
+}
+
 struct Shell {
+    /// 고정하지 않은 앱. 닫은 앱도 잠시 남는다.
+    recent: RefCell<Vec<Entry>>,
     hub: Window,
     cfg: RefCell<Config>,
     theme: Cell<Theme>,
@@ -121,6 +150,7 @@ pub fn run() -> i32 {
         cfg: RefCell::new(cfg),
         theme: Cell::new(theme),
         docks: Default::default(),
+        recent: Default::default(),
         bars: Default::default(),
         reserves: Default::default(),
         entries: Default::default(),
@@ -210,8 +240,7 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, ev: u32, hwnd: HWND, object: i
 impl Shell {
     fn first_pins(&self) {
         let mut c = self.cfg.borrow_mut();
-        if c.dock_pins.is_none() {
-            c.dock_pins = Some(apps::default_pins());
+        if crate::look::arrange(&mut c) {
             c.save().log("설정 저장");
         }
     }
@@ -279,7 +308,11 @@ impl Shell {
         if let Some(n) = self.names.borrow().get(launch) {
             return n.clone();
         }
-        let n = if launch.to_lowercase().ends_with(r"\explorer.exe") { kit::i18n::t("파일 탐색기", "File Explorer").to_string() } else { apps::display_name(launch) };
+        let n = match launch {
+            apps::APPS => "Launchpad".to_string(),
+            l if l.to_lowercase().ends_with(r"\explorer.exe") => kit::i18n::t("파일 탐색기", "File Explorer").to_string(),
+            l => apps::display_name(l),
+        };
         self.names.borrow_mut().insert(launch.into(), n.clone());
         n
     }
@@ -309,10 +342,10 @@ impl Shell {
             }
             extra.push(Entry { key: key(&id), name: self.name_of(&launch), launch, args: String::new(), pinned: false, windows: vec![w], id, own_icon: None });
         }
-        // 새로 연 앱이 항상 오른쪽 끝에 붙도록 이전 순서를 유지한다.
-        let old = self.entries.borrow();
-        extra.sort_by_key(|e| old.iter().position(|o| o.key == e.key).unwrap_or(usize::MAX));
-        v.extend(extra);
+        // 고정하지 않은 앱은 연 순서대로 놓고, 닫아도 최근 앱으로 남긴다.
+        let mut recent = self.recent.borrow_mut();
+        *recent = recents(std::mem::take(&mut *recent), extra, |e| v.iter().any(|p| p.id.same(&e.id)), if self.cfg.borrow().dock_recents { RECENTS } else { 0 });
+        v.extend(recent.iter().cloned());
         v
     }
 
@@ -431,6 +464,7 @@ impl Shell {
                                 self.tray.announce();
                             }
                             SetTimer(Some(hwnd), T_QUIET, 500, None);
+                            crate::launchpad::load();
                             // 로그인 직후에는 화면 합성이 준비되지 않아 유리가 회색으로 굳으므로 이때 연다.
                             if crate::state::flag(crate::state::FIRST_RUN) {
                                 crate::state::set_flag(crate::state::FIRST_RUN, false);
@@ -499,6 +533,8 @@ impl Shell {
                     }
                 }
                 WM_PANEL => crate::panel::refresh(),
+                WM_LAUNCHPAD if wp.0 == 1 => crate::launchpad::updated(),
+                WM_LAUNCHPAD => launchpad(),
                 WM_RELOAD => self.reload(),
                 WM_STOP | WM_CLOSE => PostQuitMessage(0),
                 // 로그아웃 때 작업 표시줄 설정을 원래대로 남겨 둔다.
@@ -586,6 +622,19 @@ pub fn refresh() {
 pub fn bars_dirty() {
     if let Some(s) = shell() {
         unsafe { SetTimer(Some(s.hub.hwnd), T_SYNC, 60, None) };
+    }
+}
+
+pub fn launchpad() {
+    let Some(s) = shell() else { return };
+    crate::panel::close(true);
+    let floor = |m: &Monitor| s.docks.borrow().iter().find(|d| d.monitor.handle == m.handle).map_or(0.0, |d| d.floor());
+    crate::launchpad::toggle(floor, &s.theme.get());
+}
+/// Launchpad 위로 Dock을 올린다.
+pub fn raise_docks() {
+    if let Some(s) = shell() {
+        s.docks.borrow().iter().for_each(|d| d.raise());
     }
 }
 
@@ -724,5 +773,27 @@ pub fn appbar(wp: WPARAM) {
 pub fn open_settings(page: &str) {
     if let Ok(exe) = std::env::current_exe() {
         std::process::Command::new(exe).args(["--settings", page]).spawn().log("설정 열기");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app(n: &str, open: bool) -> Entry {
+        let exe = format!(r"C:\{n}.exe");
+        Entry { key: n.into(), name: n.into(), launch: exe.clone(), args: String::new(), pinned: false, windows: if open { vec![HWND::default()] } else { vec![] }, id: Identity { aumid: None, exe: Some(exe) }, own_icon: None }
+    }
+    fn names(v: &[Entry]) -> String {
+        v.iter().map(|e| format!("{}{}", e.name, if e.windows.is_empty() { "-" } else { "+" })).collect()
+    }
+    #[test]
+    fn 닫은_앱은_자리를_지키며_정한_수만_남는다() {
+        let v = recents(vec![], vec![app("a", true), app("b", true)], |_| false, 3);
+        assert_eq!(names(&v), "a+b+");
+        let v = recents(v, vec![app("c", true), app("b", true)], |_| false, 3);
+        assert_eq!(names(&v), "a-b+c+");
+        assert_eq!(names(&recents(v.clone(), vec![], |_| false, 2)), "b-c-");
+        assert_eq!(names(&recents(v.clone(), vec![app("a", true)], |_| false, 0)), "a+");
+        assert_eq!(names(&recents(v, vec![], |e| e.name == "b", 3)), "a-c-");
     }
 }

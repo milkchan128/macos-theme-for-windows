@@ -1,5 +1,7 @@
 //! 화면 아래 Dock. 보이는 창(클릭 통과)과 입력 창을 나눠, 확대된 아이콘이나 그림자가 다른 앱의 클릭을 막지 않게 한다.
 use crate::apps::{self, Pixels};
+use crate::fan;
+use crate::look;
 use crate::menu::{self, Item};
 use crate::monitor::Monitor;
 use crate::shell::{self, Entry};
@@ -25,23 +27,31 @@ const PAD: f32 = 6.0;
 const GAP: f32 = 6.0;
 const LABEL_ROOM: f32 = 64.0;
 const HIDE_TIMER: usize = 1;
+/// 다운로드 스택에 보여 줄 파일을 `FILES`에 다 읽어 두었다.
+const WM_FAN: u32 = WM_APP + 41;
+static FILES: std::sync::Mutex<Vec<fan::File>> = std::sync::Mutex::new(vec![]);
+/// 앱이 뜨지 않아도 이만큼만 튄다.
+const BOUNCES: i32 = 14;
 
 #[derive(Clone, PartialEq)]
 enum Kind {
     App(Entry),
-    Separator,
+    /// 고정한 앱 | 최근 앱 | 다운로드와 휴지통 사이의 선
+    Separator(u8),
+    Downloads,
     Trash(bool),
 }
 impl Kind {
     fn key(&self) -> String {
         match self {
             Self::App(e) => e.key.clone(),
-            Self::Separator => "|".into(),
+            Self::Separator(i) => format!("|{i}"),
+            Self::Downloads => "downloads".into(),
             Self::Trash(_) => "trash".into(),
         }
     }
     fn width(&self, size: f32) -> f32 {
-        if matches!(self, Self::Separator) { 15.0 } else { size + 2.0 }
+        if matches!(self, Self::Separator(_)) { 15.0 } else { size + 2.0 }
     }
 }
 
@@ -72,6 +82,8 @@ struct State {
     tucked: bool,
     drag: Option<Drag>,
     suppressed: bool,
+    /// 앱이 많아 화면을 넘치면 Dock 전체를 줄이는 배율
+    fit: f32,
 }
 
 pub struct Dock {
@@ -120,7 +132,7 @@ impl Dock {
                 // Dock은 화면 아래 가운데에 놓인다. 아주 흐린 그림이라 막대 너비가 바뀌며 늘어나도 티가 나지 않는다.
                 let top = 1.0 - (bar_h + GAP) * monitor.scale / (monitor.rect.bottom - monitor.rect.top).max(1) as f32;
                 let still = crate::monitor::still(&monitor, &theme, [0.25, top.clamp(0.0, 1.0), 0.75, 1.0]);
-                let glass = Glass::over(&theme, (bar_h * 0.36).min(26.0), monitor.scale, true, still.as_ref())?;
+                let glass = Glass::over(&theme, (bar_h * 0.40).min(32.0), monitor.scale, true, still.as_ref())?;
                 let (slide, icons, labels) = (g.container()?, g.container()?, g.container()?);
                 slide.Children()?.InsertAtTop(&glass.root)?;
                 slide.Children()?.InsertAtTop(&icons)?;
@@ -153,6 +165,7 @@ impl Dock {
                         tucked: false,
                         drag: None,
                         suppressed: false,
+                        fit: 1.0,
                     }),
                 })
             };
@@ -170,6 +183,10 @@ impl Dock {
         Ok(dock)
     }
 
+    /// 확대했을 때 막대가 한쪽으로 늘어나는 폭
+    fn spread(&self) -> f32 {
+        0.5 * (self.mag - self.size) * 2.7
+    }
     fn px(&self, dip: f32) -> i32 {
         (dip * self.monitor.scale).round() as i32
     }
@@ -184,6 +201,10 @@ impl Dock {
     }
     fn bar_h(&self) -> f32 {
         self.size + PAD * 2.0
+    }
+    /// 화면 아래에서 막대가 차지하는 높이(DIP).
+    pub fn floor(&self) -> f32 {
+        self.bar_h() + GAP * 2.0
     }
     /// 최대화한 창 아래로 비워 둘 높이(픽셀).
     pub fn reserved(&self) -> i32 {
@@ -223,8 +244,10 @@ impl Dock {
     }
     fn try_sync(&self, entries: &[Entry], trash_full: bool) -> Result<()> {
         let mut want: Vec<Kind> = entries.iter().cloned().map(Kind::App).collect();
-        want.push(Kind::Separator);
-        want.push(Kind::Trash(trash_full));
+        if let Some(i) = entries.iter().position(|e| !e.pinned).filter(|i| *i > 0) {
+            want.insert(i, Kind::Separator(0));
+        }
+        want.extend([Kind::Separator(1), Kind::Downloads, Kind::Trash(trash_full)]);
         let mut st = self.st.borrow_mut();
         let first = st.tiles.is_empty();
         for v in st.leaving.drain(..) {
@@ -240,6 +263,11 @@ impl Dock {
                 }
                 if let (Kind::App(e), Some(dot)) = (&kind, &tile.dot) {
                     motion::fade(dot, if e.windows.is_empty() { 0.0 } else { 1.0 }, 180)?;
+                    if !e.windows.is_empty() && matches!(&tile.kind, Kind::App(o) if o.windows.is_empty()) {
+                        // 앱이 떴으니 그만 튄다.
+                        tile.icon.StopAnimation(h!("Offset.Y"))?;
+                        motion::offset(&tile.icon, (tile.kind.width(self.size) - self.size) / 2.0, 0.0, motion::Spring::Snappy)?;
+                    }
                 }
                 tile.kind = kind;
                 st.tiles.push(tile);
@@ -262,6 +290,12 @@ impl Dock {
         let total: f32 = st.tiles.iter().map(|t| t.kind.width(self.size)).sum();
         let mut x = (self.view_w() - total) / 2.0;
         let ms = if instant { 0 } else { 320 };
+        let fit = fit(self.view_w(), total + (PAD + self.spread()) * 2.0);
+        if (fit - st.fit).abs() > 0.001 {
+            st.fit = fit;
+            self.slide.SetCenterPoint(Vector3 { x: self.view_w() / 2.0, y: self.view_h(), z: 0.0 })?;
+            motion::scale(&self.slide, fit, motion::Spring::Snappy)?;
+        }
         st.bar = (x - PAD, x + total + PAD);
         Self::animate_scalar(&self.props, h!("L"), st.bar.0, ms)?;
         Self::animate_scalar(&self.props, h!("E"), st.bar.1, ms)?;
@@ -296,7 +330,7 @@ impl Dock {
         let icon = g.sprite(self.size, self.size)?;
         icon.SetCenterPoint(Vector3 { x: self.size / 2.0, y: self.size / 2.0, z: 0.0 })?;
         let mut dot = None;
-        if kind == Kind::Separator {
+        if matches!(kind, Kind::Separator(_)) {
             icon.SetSize(Vector2 { x: 1.0, y: self.size * 0.78 })?;
             icon.SetOffset(Vector3 { x: w / 2.0, y: self.size * 0.11, z: 0.0 })?;
             icon.SetBrush(&g.compositor.CreateColorBrushWithColor(self.theme.text2().alpha(0.28).ui())?)?;
@@ -315,7 +349,7 @@ impl Dock {
             }
         }
         visual.Children()?.InsertAtTop(&icon)?;
-        if !instant && kind != Kind::Separator {
+        if !instant && !matches!(kind, Kind::Separator(_)) {
             motion::appear(&icon, 0.4)?;
         }
         self.icons.Children()?.InsertAtTop(&visual)?;
@@ -327,18 +361,27 @@ impl Dock {
         let k = self.monitor.scale * self.mag / self.size;
         let brush = match kind {
             Kind::App(e) => {
-                let px: Option<Pixels> = match e.own_icon {
-                    Some(_) => None,
-                    None if crate::policy::is_explorer(&e.launch) => crate::icons::folder().or_else(|| apps::icon(&e.launch)),
-                    None => apps::icon(&e.launch),
-                };
-                gfx().paint(self.size, self.size, k, |c| match e.own_icon {
-                    Some(f) => f(c, self.size),
-                    None => apps::draw_plate(c, px.as_ref(), self.size, &self.theme),
+                let mac = if e.own_icon.is_none() { look::picture(&e.id) } else { None };
+                let px: Option<Pixels> = if e.own_icon.is_some() || mac.is_some() { None } else { apps::icon(&e.launch) };
+                gfx().paint(self.size, self.size, k, |c| match (e.own_icon, &mac) {
+                    (Some(f), _) => f(c, self.size),
+                    (_, Some(p)) => apps::draw_whole(c, p, self.size, 1.0),
+                    _ => apps::draw_plate(c, px.as_ref(), self.size, &self.theme),
                 })?
             }
-            Kind::Trash(full) => gfx().paint(self.size, self.size, k, |c| draw_trash(c, self.size, *full, self.theme.dark))?,
-            Kind::Separator => return Ok(()),
+            // imageres.dll의 번호: 184 다운로드 폴더, 54 가득 찬 휴지통, 55 빈 휴지통
+            Kind::Downloads => {
+                let px = crate::icons::picture(184).or_else(|| fan::downloads().and_then(|d| apps::icon(&d.to_string_lossy())));
+                gfx().paint(self.size, self.size, k, |c| px.as_ref().map_or(Ok(()), |p| apps::draw_whole(c, p, self.size, 0.92)))?
+            }
+            Kind::Trash(full) => {
+                let px = crate::icons::picture(if *full { 54 } else { 55 });
+                gfx().paint(self.size, self.size, k, |c| match &px {
+                    Some(p) => apps::draw_whole(c, p, self.size, 0.90),
+                    None => draw_trash(c, self.size, *full, self.theme.dark),
+                })?
+            }
+            Kind::Separator(_) => return Ok(()),
         };
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::MagLinearMinLinearMipLinear)?;
         icon.SetBrush(&brush)
@@ -353,9 +396,13 @@ impl Dock {
         if st.tucked {
             h = 2.0 / self.monitor.scale;
         } else if st.inside && self.mag > self.size {
-            let extra = 0.5 * (self.mag / self.size - 1.0) * self.size * 2.7;
-            (l, r) = (l - extra, r + extra);
+            (l, r) = (l - self.spread(), r + self.spread());
             h = self.mag + PAD + GAP;
+        }
+        let mid = self.view_w() / 2.0;
+        (l, r) = (mid + (l - mid) * st.fit, mid + (r - mid) * st.fit);
+        if !st.tucked {
+            h *= st.fit;
         }
         let (l, r) = (l.max(0.0), r.min(self.view_w()));
         let hpx = self.px(h).max(2);
@@ -391,19 +438,21 @@ impl Dock {
         self.place_input();
     }
 
+    /// 커서 위치. Dock을 줄여 그렸으면 줄이기 전 좌표로 바꾼다.
     fn cursor(&self) -> (f32, f32) {
         let mut p = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut p);
             let _ = ScreenToClient(self.view.hwnd, &mut p);
         }
-        (p.x as f32 / self.monitor.scale, p.y as f32 / self.monitor.scale)
+        let (mid, floor, k) = (self.view_w() / 2.0, self.view_h(), self.st.borrow().fit);
+        (mid + (p.x as f32 / self.monitor.scale - mid) / k, floor + (p.y as f32 / self.monitor.scale - floor) / k)
     }
     fn hit(&self, x: f32) -> Option<String> {
         let st = self.st.borrow();
         st.tiles
             .iter()
-            .filter(|t| t.kind != Kind::Separator)
+            .filter(|t| !matches!(t.kind, Kind::Separator(_)))
             .find(|t| (x - t.base).abs() <= t.kind.width(self.size) / 2.0)
             .map(|t| t.kind.key())
     }
@@ -443,6 +492,8 @@ impl Dock {
     }
 
     fn set_hover(&self, key: Option<String>) -> Result<()> {
+        // 펼친 스택과 이름표가 겹치지 않게 한다.
+        let key = key.filter(|_| !fan::is_open());
         let mut st = self.st.borrow_mut();
         if st.hover == key {
             return Ok(());
@@ -455,7 +506,8 @@ impl Dock {
         let name = match &tile.kind {
             Kind::App(e) => e.name.clone(),
             Kind::Trash(_) => t("휴지통", "Trash").into(),
-            Kind::Separator => return Ok(()),
+            Kind::Downloads => t("다운로드", "Downloads").into(),
+            Kind::Separator(_) => return Ok(()),
         };
         let scale = self.monitor.scale;
         let (text, w, h) = label(&name, style(13.0, Weight::Medium, self.theme.text()), None, Align::Left, false, scale)?;
@@ -478,6 +530,9 @@ impl Dock {
     }
 
     fn press(&self, down: bool) -> Result<()> {
+        if down && fan::close() {
+            return Ok(());
+        }
         let (x, y) = self.cursor();
         let key = self.hit(x);
         let mut st = self.st.borrow_mut();
@@ -538,15 +593,30 @@ impl Dock {
             }
             return Ok(());
         }
+        if !matches!(&kind, Kind::App(e) if e.launch == apps::APPS) {
+            crate::launchpad::close();
+        }
         match kind {
             Kind::App(e) => {
-                if e.windows.is_empty() {
+                if e.windows.is_empty() && e.launch != apps::APPS {
+                    self.set_hover(None)?;
                     self.bounce(&e.key)?;
                 }
                 shell::click(&e);
             }
             Kind::Trash(_) => apps::launch("shell:RecycleBinFolder", ""),
-            Kind::Separator => {}
+            Kind::Downloads => {
+                let hwnd = self.input.hwnd.0 as isize;
+                std::thread::spawn(move || unsafe {
+                    use kit::windows::Win32::System::Com::*;
+                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                    let files = fan::load();
+                    *FILES.lock().unwrap() = files;
+                    let _ = PostMessageW(Some(HWND(hwnd as _)), WM_FAN, WPARAM(0), LPARAM(0));
+                    CoUninitialize();
+                });
+            }
+            Kind::Separator(_) => {}
         }
         Ok(())
     }
@@ -554,8 +624,21 @@ impl Dock {
     fn bounce(&self, key: &str) -> Result<()> {
         let st = self.st.borrow();
         match st.tiles.iter().find(|t| t.kind.key() == key) {
-            Some(t) => motion::bounce(&t.icon, 0.0, self.size * 0.42, 3),
+            Some(t) => motion::bounce(&t.icon, 0.0, self.size * 0.42, BOUNCES),
             None => Ok(()),
+        }
+    }
+
+    /// Dock 좌표 `x`에 있는 아이콘 바로 위의 화면 좌표
+    fn above(&self, x: f32) -> (i32, i32) {
+        let (mid, k) = (self.view_w() / 2.0, self.st.borrow().fit);
+        (self.monitor.rect.left + self.px(mid + (x - mid) * k), self.monitor.rect.bottom - self.px((GAP + PAD + self.mag + 6.0) * k))
+    }
+    fn open_fan(&self, files: &[fan::File]) {
+        let base = self.st.borrow().tiles.iter().find(|t| t.kind == Kind::Downloads).map(|t| t.base);
+        self.set_hover(None).log("이름표");
+        if let Some(x) = base {
+            fan::show(files, self.above(x), &self.monitor, &self.theme);
         }
     }
 
@@ -567,11 +650,8 @@ impl Dock {
             st.tiles.iter().find(|t| Some(t.kind.key()) == key).map(|t| (t.kind.clone(), t.base))
         };
         self.set_hover(None).log("이름표");
-        let (kind, base) = found.unwrap_or((Kind::Separator, x));
-        let at = (
-            self.monitor.rect.left + self.px(base),
-            self.monitor.rect.bottom - self.px(GAP + PAD + self.mag + 6.0),
-        );
+        let (kind, base) = found.unwrap_or((Kind::Separator(0), x));
+        let at = self.above(base);
         let open = |items: &[Item]| menu::popup(items, at, menu::Anchor::Bottom, &self.monitor, &self.theme);
         match kind {
             Kind::App(e) => {
@@ -620,7 +700,12 @@ impl Dock {
                 },
                 _ => {}
             },
-            Kind::Separator => {
+            Kind::Downloads => {
+                if let (Some(0), Some(d)) = (open(&[Item::new(t("“다운로드” 열기", "Open “Downloads”"))]), fan::downloads()) {
+                    apps::launch(&d.to_string_lossy(), "");
+                }
+            }
+            Kind::Separator(_) => {
                 let c = shell::config();
                 let items = [
                     Item::new(t("확대", "Magnification")).check(c.dock_magnify),
@@ -653,6 +738,11 @@ impl Handler for Dock {
                 self.context();
                 Ok(())
             }
+            WM_FAN => {
+                let files = std::mem::take(&mut *FILES.lock().unwrap());
+                self.open_fan(&files);
+                Ok(())
+            }
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_TIMER if wp.0 == HIDE_TIMER => {
                 unsafe {
@@ -674,6 +764,10 @@ impl Handler for Dock {
     }
 }
 
+/// 막대 너비가 화면보다 넓으면 줄일 배율
+fn fit(view: f32, bar: f32) -> f32 {
+    ((view - GAP * 2.0) / bar).clamp(0.3, 1.0)
+}
 fn draw_trash(c: &Canvas, s: f32, full: bool, dark: bool) -> Result<()> {
     let (body, edge, lid) = if dark { ("#c9ced6", "#ffffff", 0.62) } else { ("#eef1f5", "#8f98a6", 0.88) };
     let paper = if full {
@@ -685,4 +779,16 @@ fn draw_trash(c: &Canvas, s: f32, full: bool, dark: bool) -> Result<()> {
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{body}" stop-opacity="0.95"/><stop offset="0.3" stop-color="#ffffff" stop-opacity="{lid}"/><stop offset="1" stop-color="{body}" stop-opacity="0.72"/></linearGradient></defs>{paper}<path d="M13.500 20h37l-3.600 34.200a4.500 4.500 0 0 1-4.500 4H21.600a4.500 4.500 0 0 1-4.500-4z" fill="url(#g)" stroke="{edge}" stroke-opacity="0.55" stroke-width="1"/><path d="M23 27l1.700 24M32 27v24M41 27l-1.700 24" stroke="#7d8695" stroke-opacity="0.42" stroke-width="1.700" stroke-linecap="round" fill="none"/><rect x="11" y="17" width="42" height="5" rx="2.500" fill="{body}" stroke="{edge}" stroke-opacity="0.6" stroke-width="0.900"/></svg>"##
     );
     c.svg(&svg, 64.0, (0.0, 0.0), s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn 앱이_많을_때만_줄인다() {
+        assert_eq!(fit(1280.0, 900.0), 1.0);
+        let k = fit(1280.0, 1600.0);
+        assert!(k < 1.0 && 1600.0 * k <= 1280.0);
+        assert_eq!(fit(100.0, 1e6), 0.3);
+    }
 }

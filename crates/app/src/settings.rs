@@ -281,6 +281,12 @@ fn dock(p: &mut Page, c: &Config) -> Result<()> {
         row(t("자동으로 가리기", "Automatically Hide the Dock"), flip(c.dock_autohide, |c, v| c.dock_autohide = v))
             .note(t("마우스를 화면 아래 끝으로 옮기면 다시 나타납니다.", "Move the pointer to the bottom edge to show it again.")),
         row(t("모든 모니터에 표시", "Show on All Displays"), flip(c.dock_all_monitors, |c, v| c.dock_all_monitors = v)),
+        row(t("최근 사용한 앱 표시", "Show Recent Apps"), flip(c.dock_recents, |c, v| c.dock_recents = v))
+            .note(t("고정하지 않은 앱을 닫아도 세 개까지 Dock에 남겨 둡니다.", "Keeps up to three closed apps that are not pinned in the Dock.")),
+    ])?;
+    p.group(vec![
+        row(t("아이콘 배치", "Icon Layout"), Tail::Button(t("기본 배치로 되돌리기", "Reset to Default").into(), action(|_, _| edit(|c| c.dock_pins = Some(crate::look::default_pins())))))
+            .note(t("macOS의 처음 Dock과 같은 순서로 놓습니다. 지금 고정한 앱 목록은 지워집니다.", "Uses the same order as a new Mac. Your current pinned apps are replaced.")),
     ])?;
     p.note(t("앱을 Dock에 고정하려면 실행 중인 앱을 마우스 오른쪽 단추로 누르세요.", "To keep an app in the Dock, right-click it while it is running."))
 }

@@ -72,6 +72,22 @@ pub fn still(m: &Monitor, theme: &kit::theme::Theme, area: [f32; 4]) -> Option<k
     if theme.clear || !kit::theme::transparency() {
         return None;
     }
+    soft(m, area)
+}
+/// 화면 전체 크기의 흐린 배경화면. Launchpad가 바로 뜨도록 마지막 결과를 기억한다.
+pub fn backdrop(m: &Monitor) -> Option<kit::glass::Still> {
+    type Key = (Option<std::path::PathBuf>, Option<std::time::SystemTime>, Option<[u8; 3]>, RECT);
+    static LAST: std::sync::Mutex<Option<(Key, kit::glass::Still)>> = std::sync::Mutex::new(None);
+    let file = crate::state::wallpaper_path();
+    let time = file.as_ref().and_then(|f| std::fs::metadata(f).ok()?.modified().ok());
+    let key = (file, time, crate::state::wallpaper_color(), m.rect);
+    let mut last = LAST.lock().unwrap();
+    if last.as_ref().is_none_or(|l| l.0 != key) {
+        *last = Some((key, soft(m, [0.0, 0.0, 1.0, 1.0])?));
+    }
+    last.as_ref().map(|l| l.1.clone())
+}
+fn soft(m: &Monitor, area: [f32; 4]) -> Option<kit::glass::Still> {
     let (w, h) = (192usize, (192 * (m.rect.bottom - m.rect.top) / m.width().max(1)).max(1) as usize);
     let px = match crate::state::wallpaper_path() {
         Some(f) => kit::image::cover(&f, w as u32, h as u32).ok()?,
