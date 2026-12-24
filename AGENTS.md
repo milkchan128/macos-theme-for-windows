@@ -7,7 +7,7 @@
 ### Structure
 crates/
 ├─ kit/src/            # 화면·설정·배포 공통부
-│  ├─ gfx, glass, motion, window, text, theme, icons  # 합성 렌더링과 디자인 토큰
+│  ├─ gfx, glass, motion, window, text, theme, icons  # 합성 렌더링, Liquid Glass, 디자인 토큰
 │  ├─ config, i18n, paths, reg   # 설정 파일, 문구·KST, 폴더, 레지스트리
 │  ├─ fontpack.rs      # 시스템 이름을 가진 글꼴 묶음 생성
 │  └─ archive, sign, http   # 설치 묶음, 서명, 내려받기
@@ -16,13 +16,22 @@ crates/
 │  ├─ watchdog.rs      # 셸 감시, 긴급 해제, 업데이트 시점
 │  ├─ shell.rs         # 창 이벤트 → Dock·메뉴 막대 갱신
 │  ├─ dock, menubar, menu, tray, status, taskbar   # 셸 화면 요소
+│  ├─ panel.rs, system.rs     # 제어·알림 센터 화면, 시스템 값 읽고 쓰기
+│  ├─ banner.rs        # Windows 알림 배너를 오른쪽 위로
+│  ├─ monitor.rs       # 모니터 정보, 화면·배경화면 밝기
+│  ├─ preview.rs       # 디버그 빌드 전용 `--preview` 화면 미리보기
+│  ├─ frames.rs, policy.rs    # DLL을 넣을 창 고르기, 제외 규칙·확인한 빌드
 │  ├─ ui.rs            # 설정·설치 화면 위젯
 │  ├─ settings.rs, setup.rs   # 설정 앱, 설치·제거 화면
 │  ├─ install.rs, fonts.rs    # 관리자 권한 작업
 │  └─ update.rs, state.rs     # 업데이트, 원래 상태 기록
+├─ frame/src/          # 다른 앱 안에서 도는 DLL (panic=unwind)
+│  ├─ lib.rs, draw.rs  # 신호등 띠: Full·Cover·Tabs 방식
+│  └─ xaml.rs, rules.rs       # 탐색기 XAML 속성 바꾸기·되돌리기
 └─ xtask/              # 서명 키, 아이콘, 설치 파일 만들기
 assets/                # 글꼴, 배경화면, 아이콘, 공개 키
-tools/sandbox/         # Windows Sandbox 화면 시험 (s1~s11)
+tools/sandbox/         # 화면 시험 단계 (s1~s18)
+tools/vm/              # Hyper-V VM 만들기·단계 실행·화면 보기
 docs/releases/         # 태그별 릴리스 글
 
 ### Flow
@@ -30,6 +39,7 @@ docs/releases/         # 태그별 릴리스 글
 - 설정: `--settings` → config.json → WM_RELOAD → 셸
 - 설치: setup.exe → 설치 화면 → UAC → `--install-machine` → 재부팅 → 자동 시작
 - 업데이트: `--check-update` → 서명 확인 → `--finish-update` → 관리자 예약 작업 `--apply-update`
+- 신호등: 창 이벤트 → policy → 그 스레드에만 훅 → DLL이 창에 붙음 → WM_FRAME 응답 → 훅 해제
 - 배포: `v*` 태그 → GitHub Actions → `cargo xtask pack` → Releases
 
 ### Dependencies
@@ -48,4 +58,9 @@ docs/releases/         # 태그별 릴리스 글
 - `assets/update-key.pub`을 바꾸면 기존 사용자가 업데이트를 받지 못한다
 - 버전을 올릴 때 Cargo.toml, 태그, docs/releases 글을 함께 맞춘다
 - Apple·Microsoft 원본 글꼴, 아이콘, 배경화면을 넣지 않는다
+- 확인하지 않은 Windows 빌드에서는 DLL을 넣지 않는다 (policy::VERIFIED)
+- DLL은 내용 해시가 든 이름으로 싣는다. 같은 이름으로 내용을 바꾸면 탐색기가 죽는다
+- DLL이 등록한 창 클래스는 DLL이 내려가도 남는다. 붙을 때 먼저 지우지 않으면 업데이트 뒤 앱이 죽는다 (s18)
+- 메뉴 막대의 `theme`은 배경화면 밝기에 맞춘 색이다. 메뉴·패널에는 `base`를 넘긴다
+- 다른 앱의 창 스타일·배치는 바꾸지 않고, 바꾼 XAML 속성은 원래 값을 보관한다
 - 안티치트 우회 기능을 만들지 않는다
