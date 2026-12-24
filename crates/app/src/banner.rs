@@ -5,6 +5,7 @@ use kit::windows::Win32::Foundation::*;
 use kit::windows::Win32::Graphics::Gdi::*;
 use kit::windows::Win32::UI::Accessibility::*;
 use kit::windows::Win32::UI::WindowsAndMessaging::*;
+use kit::windows::core::HSTRING;
 use std::cell::{Cell, RefCell};
 
 const CLASS: &str = "Windows.UI.Core.CoreWindow";
@@ -36,6 +37,17 @@ pub fn stop() {
     FOLLOW.take();
 }
 
+/// 셸이 켜지기 전부터 있던 배너 창을 찾는다. 배너는 EnumWindows 목록에 나오지 않는다.
+pub fn scan() {
+    let mut after = None;
+    let class = HSTRING::from(CLASS);
+    // 창이 사라지면서 순서가 바뀌어도 끝나도록 횟수를 제한한다.
+    for _ in 0..64 {
+        let Ok(w) = (unsafe { FindWindowExW(None, after, &class, None) }) else { return };
+        consider(w);
+        after = Some(w);
+    }
+}
 /// 새로 보이는 창이 알림 배너면 자리를 옮기고 따라다닌다.
 pub fn consider(w: HWND) {
     if apps::class_name(w) != CLASS {

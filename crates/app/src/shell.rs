@@ -219,6 +219,8 @@ impl Shell {
         motion::refresh(cfg.reduce_motion);
         if !cfg.banners_top {
             crate::banner::stop();
+        } else {
+            crate::banner::scan();
         }
         self.theme.set(Theme::load(&cfg));
         let theme = self.theme.get();
