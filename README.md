@@ -4,6 +4,8 @@
 
 ![Dock, 메뉴 막대, 파일 탐색기, 제어 센터](docs/desktop.png)
 
+![Windows 키로 여는 Launchpad](docs/launchpad.png)
+
 <sub>그래픽 가속이 없는 가상 머신에서 찍은 화면입니다. 실제 PC에서는 Dock과 메뉴 막대 뒤의 창까지 흐리게 비칩니다.</sub>
 
 > **비공식 프로젝트입니다.** Apple Inc., Microsoft와 관련이 없으며 두 회사의 글꼴, 아이콘, 배경화면을 포함하지 않습니다. macOS, Golden Gate, Apple 로고는 Apple Inc.의, Windows는 Microsoft의 상표입니다.
