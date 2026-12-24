@@ -1,7 +1,9 @@
 //! 다른 프로그램의 창에 신호등 제목 표시줄을 입히는 DLL.
-//! 원래 창의 스타일과 배치는 바꾸지 않는다. 제목 표시줄 자리를 같은 스레드의 창으로 덮고, 누르는 위치만 바꿔 알려 준다.
+//! 원래 창의 스타일과 배치는 바꾸지 않는다. 제목 표시줄 자리를 덮는 띠를 그리고, 누르는 위치만 바꿔 알려 준다.
+//! 제목 표시줄까지 본문인 앱에서는 띠를 앱 창 안에 붙이고, 나머지는 같은 스레드의 창으로 덮어 원래 창과 한 번에 옮긴다.
 mod draw;
 mod icons;
+mod inside;
 mod rules;
 mod sub;
 mod xaml;
@@ -11,6 +13,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::Performance::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
@@ -117,6 +120,10 @@ struct Frame {
     /// 단추 자리의 마우스를 실제로 받는 창. 앱에 따라 자식 창일 때가 있고, 원래 창이 받으면 비어 있다.
     source: HWND,
     strip: HWND,
+    /// 띠를 앱 창 안에 붙였으면 그 자리. 없으면 띠 창이 직접 보인다.
+    inside: Option<inside::Inside>,
+    /// 띠가 앱 창의 자식 창인지. 자식 창도 창과 한 몸으로 움직인다.
+    child: bool,
     dark: bool,
     active: bool,
     hover: bool,
@@ -135,27 +142,32 @@ fn reply(owner: HWND, what: isize) {
     }
 }
 
+const CLASS: PCWSTR = w!("MacThemeTitleBar");
+/// 띠 창을 만든다. 소유된 창은 항상 주인 바로 위에 있고, 최소화하면 함께 사라진다. 자식 창(`child`)은 본문 안에만 나온다.
+/// 띠는 그림만 맡고 마우스는 Windows가 아래에 있는 원래 창으로 바로 넘긴다. 탐색기에서만 직접 받는다.
+fn strip(owner: HWND, mode: Mode, child: bool) -> Result<HWND> {
+    let pass = if mode == Mode::Tabs { WINDOW_EX_STYLE(0) } else { WS_EX_TRANSPARENT };
+    let (ex, style) = if child { (WS_EX_NOPARENTNOTIFY, WS_CHILD) } else { (WS_EX_TOOLWINDOW, WS_POPUP) };
+    let inst = HINSTANCE(module(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT).0);
+    unsafe { CreateWindowExW(ex | WS_EX_LAYERED | pass | WS_EX_NOACTIVATE, CLASS, None, style, 0, 0, 1, 1, Some(owner), None, Some(inst), None) }
+}
+
 fn attach(owner: HWND, look: LPARAM) {
     unsafe {
         let mut data = 0;
         if GetWindowSubclass(owner, owner_proc, ID, &mut data) {
             return reply(owner, 1);
         }
-        let class = w!("MacThemeTitleBar");
-        let inst = HINSTANCE(module(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT).0);
+        let (class, inst) = (CLASS, HINSTANCE(module(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT).0));
         // 창 클래스는 DLL이 내려가도 남는다. 업데이트된 DLL이 같은 주소에 올라오면 옛 함수 주소를 부르게 되므로 먼저 지운다. 쓰는 창이 있으면 지워지지 않는다.
         let _ = UnregisterClassW(class, Some(inst));
         RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(strip_proc), hInstance: inst, lpszClassName: class, ..Default::default() });
-        // 소유된 창은 항상 주인 바로 위에 있고, 최소화하면 함께 사라진다.
-        // 띠는 그림만 맡고 마우스는 Windows가 아래에 있는 원래 창으로 바로 넘긴다.
         let mode = match look.0 {
             v if v & 2 != 0 => Mode::Tabs,
             v if v & 4 != 0 => Mode::Cover,
             _ => Mode::Full,
         };
-        let pass = if mode == Mode::Tabs { WINDOW_EX_STYLE(0) } else { WS_EX_TRANSPARENT };
-        let ex = WS_EX_LAYERED | pass | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let Ok(strip) = CreateWindowExW(ex, class, None, WS_POPUP, 0, 0, 1, 1, Some(owner), None, Some(inst), None) else { return };
+        let Ok(strip) = strip(owner, mode, false) else { return };
         let frame = Box::into_raw(Box::new(Frame {
             mode,
             back: if look.0 & 1 != 0 { 0x202020 } else { 0xF3F3F3 },
@@ -165,6 +177,8 @@ fn attach(owner: HWND, look: LPARAM) {
             owner,
             source: HWND::default(),
             strip,
+            inside: None,
+            child: false,
             dark: look.0 & 1 != 0,
             active: GetForegroundWindow() == owner,
             hover: false,
@@ -184,6 +198,7 @@ fn attach(owner: HWND, look: LPARAM) {
             rules::DARK.store((*frame).dark, std::sync::atomic::Ordering::Relaxed);
             xaml::start();
         }
+        (*frame).enter();
         if mode == Mode::Cover {
             (*frame).settle();
         } else {
@@ -191,7 +206,7 @@ fn attach(owner: HWND, look: LPARAM) {
             let _ = SetWindowPos(owner, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         }
         if mode != Mode::Tabs {
-            SetTimer(Some(strip), T_FRESH, 700, None);
+            SetTimer(Some((*frame).strip), T_FRESH, 700, None);
         }
         reply(owner, 1);
     }
@@ -200,7 +215,8 @@ fn attach(owner: HWND, look: LPARAM) {
 /// `owner_proc` 안에서만 부른다. 돌아온 뒤에는 `frame`을 쓰지 않는다.
 unsafe fn detach(frame: *mut Frame) {
     unsafe {
-        let f = Box::from_raw(frame);
+        let mut f = Box::from_raw(frame);
+        f.inside = None;
         if f.mode == Mode::Tabs {
             xaml::forget();
         }
@@ -367,16 +383,17 @@ impl Frame {
             _ => {}
         }
     }
-    /// 단추 바로 왼쪽의 화면 색을 읽는다. 앞에 있을 때만 읽어 다른 창의 색이 섞이지 않게 한다.
+    /// 단추 바로 왼쪽의 화면 색을 읽는다. 다른 창이 그 자리를 가리고 있으면 그 창의 색이므로 읽지 않는다.
     fn sample(&mut self) {
         let Some((r, _)) = self.buttons else { return };
         unsafe {
-            if GetForegroundWindow() != self.owner && self.active {
+            // 맨 위 몇 픽셀은 앱이 그린 밝은 테두리일 수 있어 조금 내려가서 읽는다.
+            let p = POINT { x: r.left - (4.0 * self.scale()) as i32, y: r.top + (8.0 * self.scale()) as i32 };
+            if GetAncestor(WindowFromPoint(p), GA_ROOT) != self.owner {
                 return;
             }
             let dc = GetDC(None);
-            // 맨 위 몇 픽셀은 앱이 그린 밝은 테두리일 수 있어 조금 내려가서 읽는다.
-            let c = GetPixel(dc, r.left - (4.0 * self.scale()) as i32, r.top + (8.0 * self.scale()) as i32).0;
+            let c = GetPixel(dc, p.x, p.y).0;
             ReleaseDC(None, dc);
             if c != u32::MAX {
                 self.back = (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16) & 0xFF;
@@ -387,6 +404,44 @@ impl Frame {
     fn later(&self) {
         if self.mode == Mode::Cover {
             unsafe { SetTimer(Some(self.strip), T_SETTLE, 120, None) };
+        }
+    }
+    /// 띠를 앱 창 안에 붙여 창과 한 몸으로 움직이게 한다. 기본 제목 표시줄은 본문 밖이라 안에 붙일 수 없다.
+    fn enter(&mut self) {
+        let mut real = RECT::default();
+        let same = unsafe { GetWindowRect(self.owner, &mut real) }.is_ok() && seen(self.owner, real) == Some(real);
+        // 배율을 모르는 앱은 좌표가 달라 띠 창으로 덮는다.
+        if self.mode == Mode::Full || self.inside.is_some() || self.child || !same {
+            return;
+        }
+        if self.mode == Mode::Cover {
+            // 앱이 맨 위 합성 자리를 이미 쓰면(설정 같은 스토어 앱) 자식 창도 그 밑에 가려진다. 그때는 띠 창으로 덮는다.
+            self.inside = inside::Inside::new(self.owner, self.strip);
+        } else if let Ok(new) = strip(self.owner, self.mode, true) {
+            unsafe {
+                SetWindowLongPtrW(new, GWLP_USERDATA, self as *mut Frame as isize);
+                SetWindowLongPtrW(self.strip, GWLP_USERDATA, 0);
+                let _ = DestroyWindow(self.strip);
+            }
+            (self.strip, self.child, self.shown) = (new, true, None);
+        }
+    }
+    /// 앱의 다른 자식 창이 띠 위로 올라왔는지
+    fn covered(&self) -> bool {
+        self.child && unsafe { GetTopWindow(Some(self.owner)) } != Ok(self.strip)
+    }
+    /// 띠를 화면 영역 `r`에 놓는다. 자식 창이면 항상 맨 위에 둔다.
+    fn put(&self, r: &RECT) {
+        let mut o = POINT::default();
+        let mut flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        unsafe {
+            if !self.covered() {
+                flags |= SWP_NOZORDER;
+            }
+            if self.child {
+                let _ = ClientToScreen(self.owner, &mut o);
+            }
+            let _ = SetWindowPos(self.strip, Some(HWND_TOP), r.left - o.x, r.top - o.y, r.right - r.left, r.bottom - r.top, flags);
         }
     }
     fn settle(&mut self) {
@@ -412,6 +467,7 @@ impl Frame {
             }
             if p.y - w.top < GetSystemMetricsForDpi(SM_CYCAPTION, GetDpiForWindow(self.owner)) / 2 {
                 self.mode = Mode::Cover;
+                self.enter();
                 self.fresh = FRESH;
                 (self.hover, self.over, self.pressed) = (false, None, None);
                 SetTimer(Some(self.strip), T_FRESH, 700, None);
@@ -421,19 +477,29 @@ impl Frame {
     }
     fn update(&mut self) {
         self.adapt();
+        self.sync();
+    }
+    /// 띠를 지금 창에 맞춘다. 방식은 바꾸지 않는다.
+    fn sync(&mut self) {
         unsafe {
             let Some(r) = self.area() else {
                 self.shown = None;
+                if let Some(i) = &mut self.inside {
+                    i.place(None);
+                }
                 let _ = ShowWindow(self.strip, SW_HIDE);
                 return;
             };
+            if let Some(i) = &mut self.inside {
+                i.place(Some((r.left, r.top)));
+            }
             let look = self.look();
             let title = if self.mode == Mode::Full { self.title() } else { String::new() };
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             if let Some((l, t, old, back)) = &self.shown
                 && *l == look && *back == self.back && *t == title && old.right - old.left == w && old.bottom - old.top == h {
-                    if *old != r {
-                        let _ = SetWindowPos(self.strip, None, r.left, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                    if *old != r || self.covered() {
+                        self.put(&r);
                         self.shown = Some((look, title, r, self.back));
                     }
                     return;
@@ -454,12 +520,14 @@ impl Frame {
                 }
                 _ => s.paint(look, &title, scale),
             }
-            if !look.maximized {
+            // 창 안에 붙인 그림은 Windows가 창 모서리에 맞춰 자른다.
+            if !look.maximized && self.inside.is_none() && !self.child {
                 s.round_top(7.0 * scale, self.mode == Mode::Full, true);
             }
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
-            let (at, size, zero) = (POINT { x: r.left, y: r.top }, SIZE { cx: w, cy: h }, POINT::default());
-            let _ = UpdateLayeredWindow(self.strip, None, Some(&at), Some(&size), Some(s.dc), Some(&zero), COLORREF(0), Some(&blend), ULW_ALPHA);
+            let (size, zero) = (SIZE { cx: w, cy: h }, POINT::default());
+            self.put(&r);
+            let _ = UpdateLayeredWindow(self.strip, None, None, Some(&size), Some(s.dc), Some(&zero), COLORREF(0), Some(&blend), ULW_ALPHA);
             if !IsWindowVisible(self.strip).as_bool() {
                 let _ = ShowWindow(self.strip, SW_SHOWNOACTIVATE);
             }
@@ -636,6 +704,11 @@ unsafe extern "system" fn owner_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, 
         // 같은 창에 붙은 아이콘 쪽도 받아야 한다.
         return next();
     }
+    // 앱은 옮길 자리를 이미 확인했으므로, 묶어 옮기면서 한 번 더 묻는 것은 넘기지 않는다.
+    if msg == WM_WINDOWPOSCHANGING && LEADING.get() == h {
+        LEADING.set(HWND::default());
+        return LRESULT(0);
+    }
     if unsafe { (*frame).mode } == Mode::Cover {
         return unsafe { cover_proc(frame, h, msg, wp, lp) };
     }
@@ -709,12 +782,90 @@ unsafe extern "system" fn owner_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, 
             });
             r
         }
-        WM_WINDOWPOSCHANGED | WM_SETTEXT | WM_STYLECHANGED | WM_DPICHANGED | WM_SHOWWINDOW | WM_DWMNCRENDERINGCHANGED | WM_THEMECHANGED | WM_SIZE => {
+        WM_WINDOWPOSCHANGING => {
+            let r = next();
+            guard((), || unsafe { lead(frame, h, lp) });
+            r
+        }
+        // 앱이 본문을 다시 그리는 동안 기다리지 않도록 띠부터 맞춘다. 최소화했다 돌아오는 중에는 본문 자리가 아직 정해지지 않아 방식은 판단하지 않는다.
+        WM_WINDOWPOSCHANGED => {
+            guard((), || unsafe { (*frame).sync() });
+            let r = next();
+            guard((), || unsafe { (*frame).update() });
+            r
+        }
+        WM_SETTEXT | WM_STYLECHANGED | WM_DPICHANGED | WM_SHOWWINDOW | WM_DWMNCRENDERINGCHANGED | WM_THEMECHANGED | WM_SIZE => {
             let r = next();
             guard((), || unsafe { (*frame).update() });
             r
         }
         _ => next(),
+    }
+}
+
+/// 화면이 곧 합성될 참이면 그 순간이 지나기를 잠깐(길어야 3ms) 기다린다. 창 둘을 옮기는 사이에 합성이 끼어들면 한 프레임이 어긋난다.
+fn dodge() {
+    let mut t = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let (mut now, mut freq) = (0i64, 0i64);
+    unsafe {
+        if DwmGetCompositionTimingInfo(HWND::default(), &mut t).is_err() || QueryPerformanceCounter(&mut now).is_err() || QueryPerformanceFrequency(&mut freq).is_err() {
+            return;
+        }
+        let end = now + wait(now, t.qpcVBlank as i64, t.qpcRefreshPeriod as i64, freq);
+        while now < end && QueryPerformanceCounter(&mut now).is_ok() {
+            std::hint::spin_loop();
+        }
+    }
+}
+/// 다음 합성까지 한 주기의 1/7(적어도 1ms)보다 적게 남았으면 그만큼 기다린다.
+fn wait(now: i64, sync: i64, period: i64, freq: i64) -> i64 {
+    if period <= 0 {
+        return 0;
+    }
+    let left = period - (now - sync).rem_euclid(period);
+    if left < (period / 7).clamp(freq / 1000, freq * 3 / 1000) { left } else { 0 }
+}
+
+thread_local! {
+    /// 띠와 묶어 옮기기 시작한 창
+    static LEADING: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+}
+/// 창을 옮기기 직전에 창과 띠를 한 묶음으로 옮긴다. 따로 옮기면 그 사이에 화면이 그려져 띠가 늦게 따라온다.
+/// 묶음을 옮기는 동안 같은 창의 메시지가 들어오므로, 그 전에 필요한 값을 모두 적어 둔다.
+unsafe fn lead(frame: *mut Frame, h: HWND, lp: LPARAM) {
+    unsafe {
+        let p = &mut *(lp.0 as *mut WINDOWPOS);
+        let mut w = RECT::default();
+        if (*frame).inside.is_some() || (*frame).child || p.flags.0 & (SWP_NOMOVE | SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW).0 != 0 || GetWindowRect(h, &mut w).is_err() {
+            return;
+        }
+        let (dx, dy) = (p.x - w.left, p.y - w.top);
+        let sized = !p.flags.contains(SWP_NOSIZE) && (p.cx != w.right - w.left || p.cy != w.bottom - w.top);
+        let shift = |r: RECT| RECT { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
+        // 다른 모니터로 넘어가면 배율이 바뀔 수 있어 Windows에 맡긴다.
+        if (dx, dy) == (0, 0) || sized || IsIconic(h).as_bool() || MonitorFromRect(&shift(w), MONITOR_DEFAULTTONEAREST) != MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) {
+            return;
+        }
+        let strip = (*frame).strip;
+        let Some(to) = (*frame).shown.as_ref().map(|s| shift(s.2)) else { return };
+        let keep = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let Ok(d) = BeginDeferWindowPos(2) else { return };
+        let Ok(d) = DeferWindowPos(d, h, None, p.x, p.y, 0, 0, keep | (p.flags & SWP_NOCOPYBITS)) else { return };
+        let Ok(d) = DeferWindowPos(d, strip, None, to.left, to.top, 0, 0, keep) else { return };
+        if let Some(s) = (*frame).shown.as_mut() {
+            s.2 = to;
+        }
+        if let Some(b) = (*frame).buttons.as_mut() {
+            b.0 = shift(b.0);
+        }
+        dodge();
+        // 여기서 창이 없어질 수도 있으므로 뒤에는 `frame`을 쓰지 않는다.
+        LEADING.set(h);
+        let done = EndDeferWindowPos(d).is_ok();
+        LEADING.set(HWND::default());
+        if done {
+            p.flags |= SWP_NOMOVE;
+        }
     }
 }
 
@@ -746,6 +897,10 @@ unsafe fn cover_proc(frame: *mut Frame, h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         let before = (*frame).shown.as_ref().map(|s| s.2);
         let r = DefSubclassProc(h, msg, wp, lp);
+        if msg == WM_WINDOWPOSCHANGING {
+            guard((), || lead(frame, h, lp));
+            return r;
+        }
         guard((), || {
             let f = &mut *frame;
             match msg {
@@ -772,7 +927,10 @@ unsafe fn cover_proc(frame: *mut Frame, h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         SetTimer(Some(f.strip), T_FRESH, 400, None);
                     }
                     f.update();
-                    f.later();
+                    // 자리만 옮길 때는 단추 배치가 그대로라 다시 찾지 않는다. 끄는 도중에 찾으면 1~2픽셀씩 흔들린다.
+                    if !moved || !p.flags.contains(SWP_NOSIZE) {
+                        f.later();
+                    }
                 }
                 WM_STYLECHANGED | WM_DPICHANGED | WM_SHOWWINDOW | WM_THEMECHANGED | WM_SETTINGCHANGE | WM_SETTEXT => f.later(),
                 _ => {}
@@ -787,6 +945,17 @@ mod tests {
     use super::*;
     fn rc(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }
+    }
+    #[test]
+    fn 합성_직전에만_잠깐_기다린다() {
+        // 10MHz 시계, 144Hz 화면
+        let (freq, p) = (10_000_000, 69_444);
+        assert_eq!(wait(1_000_000, 1_000_000, p, freq), 0);
+        assert_eq!(wait(1_000_000 + p - 5_000, 1_000_000, p, freq), 5_000);
+        assert_eq!(wait(1_000_000 + 9 * p - 9_000, 1_000_000, p, freq), 9_000);
+        assert_eq!(wait(1_000_000 + p - 20_000, 1_000_000, p, freq), 0);
+        assert!(wait(1_000_000 + 999_000, 1_000_000, 1_000_000, freq) <= 30_000);
+        assert_eq!(wait(5, 3, 0, freq), 0);
     }
     #[test]
     fn 배율을_모르는_창은_앱이_보는_좌표로_바꾼다() {
