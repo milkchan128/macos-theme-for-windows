@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use sub::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -27,9 +27,32 @@ const TABS: f32 = 42.0;
 const T_SETTLE: usize = 1;
 const T_MENU: usize = 2;
 const T_FRESH: usize = 3;
+/// 0.7초마다 다시 살펴볼 횟수. 8초쯤 이어지므로 시작 화면이 긴 앱도 따라간다.
+const FRESH: u8 = 12;
 /// 셸이 받는 응답. wParam은 창 핸들, lParam은 떨어짐(0)·붙음(1)·창 배치 메뉴 요청(2)
 const WM_FRAME: u32 = WM_APP + 5;
 
+/// 창의 실제 영역 `from`을 기준으로 잰 좌표를, 앱이 보는 영역 `to` 기준으로 옮긴다.
+fn rescale(r: RECT, from: &RECT, to: &RECT) -> RECT {
+    if from == to || from.right <= from.left || from.bottom <= from.top {
+        return r;
+    }
+    let x = |v: i32| to.left + ((v - from.left) as f32 * (to.right - to.left) as f32 / (from.right - from.left) as f32).round() as i32;
+    let y = |v: i32| to.top + ((v - from.top) as f32 * (to.bottom - to.top) as f32 / (from.bottom - from.top) as f32).round() as i32;
+    RECT { left: x(r.left), top: y(r.top), right: x(r.right), bottom: y(r.bottom) }
+}
+/// DWM은 실제 화면 좌표로 답한다. 배율을 모르는 앱에서는 앱이 보는 좌표로 바꾼다.
+fn seen(owner: HWND, r: RECT) -> Option<RECT> {
+    let (mut seen, mut real) = (RECT::default(), RECT::default());
+    unsafe {
+        GetWindowRect(owner, &mut seen).ok()?;
+        let old = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let ok = GetWindowRect(owner, &mut real);
+        SetThreadDpiAwarenessContext(old);
+        ok.ok()?;
+    }
+    Some(rescale(r, &real, &seen))
+}
 fn message() -> u32 {
     static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("macos-theme.Frame.1")) })
@@ -121,7 +144,7 @@ fn attach(owner: HWND, look: LPARAM) {
             mode,
             back: if look.0 & 1 != 0 { 0x202020 } else { 0xF3F3F3 },
             buttons: None,
-            fresh: 4,
+            fresh: FRESH,
             moving: false,
             owner,
             source: HWND::default(),
@@ -147,10 +170,12 @@ fn attach(owner: HWND, look: LPARAM) {
         }
         if mode == Mode::Cover {
             (*frame).settle();
-            SetTimer(Some(strip), T_FRESH, 400, None);
         } else {
             (*frame).update();
             let _ = SetWindowPos(owner, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+        if mode != Mode::Tabs {
+            SetTimer(Some(strip), T_FRESH, 700, None);
         }
         reply();
     }
@@ -218,6 +243,7 @@ impl Frame {
         unsafe {
             let mut w = RECT::default();
             DwmGetWindowAttribute(self.owner, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut w).cast(), size_of::<RECT>() as u32).ok()?;
+            w = seen(self.owner, w)?;
             if !IsZoomed(self.owner).as_bool() {
                 return Some(RECT { left: w.left + 1, top: w.top + 1, right: w.right - 1, bottom: w.bottom });
             }
@@ -350,14 +376,37 @@ impl Frame {
         }
     }
     fn settle(&mut self) {
-        self.buttons = self.probe();
-        if !self.moving {
-            self.sample();
+        if self.mode == Mode::Cover {
+            self.buttons = self.probe();
+            if !self.moving {
+                self.sample();
+            }
         }
         self.update();
     }
 
+    /// 뜨는 도중에는 기본 제목 표시줄을 쓰다가 곧 직접 그리기 시작하는 앱이 있다. 그때는 단추 자리만 덮는 방식으로 바꾼다.
+    fn adapt(&mut self) {
+        if self.mode != Mode::Full {
+            return;
+        }
+        unsafe {
+            let (mut w, mut p) = (RECT::default(), POINT::default());
+            let captioned = GetWindowLongPtrW(self.owner, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+            if !captioned || !IsWindowVisible(self.owner).as_bool() || IsIconic(self.owner).as_bool() || GetWindowRect(self.owner, &mut w).is_err() || !ClientToScreen(self.owner, &mut p).as_bool() {
+                return;
+            }
+            if p.y - w.top < GetSystemMetricsForDpi(SM_CYCAPTION, GetDpiForWindow(self.owner)) / 2 {
+                self.mode = Mode::Cover;
+                self.fresh = FRESH;
+                (self.hover, self.over, self.pressed) = (false, None, None);
+                SetTimer(Some(self.strip), T_FRESH, 700, None);
+                self.later();
+            }
+        }
+    }
     fn update(&mut self) {
+        self.adapt();
         unsafe {
             let Some(r) = self.area() else {
                 self.shown = None;
@@ -697,13 +746,14 @@ unsafe fn cover_proc(frame: *mut Frame, h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     // 옮기거나 크기를 바꾸는 동안에는 오른쪽 위 모서리를 기준으로 따라가고, 멈추면 다시 찾는다.
                     if let (true, Some(_), Some((b, _))) = (moved, before, f.buttons.as_mut()) {
                         let mut w = RECT::default();
-                        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut w).cast(), size_of::<RECT>() as u32).is_ok() && !IsZoomed(h).as_bool() {
+                        let ok = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut w).cast(), size_of::<RECT>() as u32).is_ok() && !IsZoomed(h).as_bool();
+                        if let (true, Some(w)) = (ok, seen(h, w)) {
                             let (dx, dy) = (w.right - 1 - b.right, w.top + 1 - b.top);
                             *b = RECT { left: b.left + dx, top: b.top + dy, right: b.right + dx, bottom: b.bottom + dy };
                         }
                     }
                     if moved {
-                        (f.moving, f.fresh) = (true, 2);
+                        (f.moving, f.fresh) = (true, f.fresh.max(2));
                         SetTimer(Some(f.strip), T_FRESH, 400, None);
                     }
                     f.update();
@@ -714,5 +764,21 @@ unsafe fn cover_proc(frame: *mut Frame, h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
         });
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn rc(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+    #[test]
+    fn 배율을_모르는_창은_앱이_보는_좌표로_바꾼다() {
+        let (real, seen) = (rc(180, 180, 1230, 810), rc(120, 120, 820, 540));
+        assert_eq!(rescale(rc(180, 180, 1230, 810), &real, &seen), seen);
+        assert_eq!(rescale(rc(195, 180, 1215, 795), &real, &seen), rc(130, 120, 810, 530));
+        assert_eq!(rescale(rc(5, 6, 7, 8), &real, &real), rc(5, 6, 7, 8));
+        assert_eq!(rescale(rc(5, 6, 7, 8), &rc(0, 0, 0, 0), &seen), rc(5, 6, 7, 8));
     }
 }
