@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// 화면에서 확인을 마친 Windows 빌드. 목록에 없는 빌드에서는 주입만 끄고 나머지 기능은 그대로 쓴다.
-pub const VERIFIED: [u32; 2] = [26100, 26200];
+pub const VERIFIED: [u32; 3] = [26100, 26200, 26300];
 
 pub fn build() -> u32 {
     let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
