@@ -20,6 +20,7 @@ use kit::{LogErr, Vector2, Vector3, motion};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -32,15 +33,19 @@ const EDGE: f32 = 30.0;
 const GAP: f32 = 10.0;
 /// 제어 센터의 한 칸. 네 칸이 한 줄이다.
 const CELL: f32 = 70.0;
-const CONTROLS_W: f32 = CELL * 4.0 + GAP * 3.0;
+const SPACE: f32 = 14.0;
+const CONTROLS_W: f32 = CELL * 4.0 + SPACE * 3.0;
 const NOTES_W: f32 = 344.0;
+/// 슬라이더 막대의 두께
+const TRACK: f32 = 9.0;
 const T_CLOSE: usize = 1;
+const T_FRONT: usize = 2;
 
 type Click = Rc<dyn Fn(&Panel)>;
 type Slide = Rc<dyn Fn(&Panel, f32)>;
 enum Act {
     Click(Click),
-    Slide { set: Slide, fill: SpriteVisual, knob: SpriteVisual, x: f32, w: f32 },
+    Slide { set: Slide, fill: SpriteVisual, w: f32 },
 }
 struct Hit {
     rect: (f32, f32, f32, f32),
@@ -51,7 +56,10 @@ struct Hit {
 pub struct Panel {
     pub kind: Kind,
     pub monitor: Monitor,
+    /// 뒤 배경 밝기에 맞춘 색
     theme: Theme,
+    /// 사용자가 고른 어두운 모드
+    dark_mode: bool,
     window: Window,
     body: ContainerVisual,
     hits: RefCell<Vec<Rc<Hit>>>,
@@ -64,6 +72,9 @@ pub struct Panel {
     month: Cell<i64>,
     tx: RefCell<Option<Sender<Cmd>>>,
     size: (f32, f32),
+    born: Instant,
+    /// 패널을 열기 전에 쓰던 창
+    before: HWND,
 }
 
 thread_local!(static OPEN: RefCell<Option<Rc<Panel>>> = const { RefCell::new(None) });
@@ -74,10 +85,20 @@ fn current() -> Option<Rc<Panel>> {
 /// 같은 패널을 다시 누르면 닫고, 다른 패널이면 바꿔 연다.
 pub fn toggle(kind: Kind, monitor: &Monitor, theme: &Theme) {
     let was = current().filter(|p| p.kind == kind && p.monitor.handle == monitor.handle).is_some();
-    close(true);
-    if !was {
-        open(kind, monitor, theme, true);
+    if was {
+        return dismiss();
     }
+    close(true);
+    open(kind, monitor, theme, true);
+}
+/// 닫고 원래 쓰던 창으로 돌아간다. 그냥 닫으면 Windows가 떠 있던 알림 배너에 초점을 주기도 한다.
+fn dismiss() {
+    if let Some(p) = current()
+        && unsafe { GetForegroundWindow() } == p.window.hwnd
+        && !p.before.is_invalid() {
+            let _ = unsafe { SetForegroundWindow(p.before) };
+        }
+    close(true);
 }
 fn open(kind: Kind, monitor: &Monitor, theme: &Theme, animate: bool) {
     if let Some(p) = Panel::new(kind, monitor, theme, animate).log("패널") {
@@ -101,6 +122,17 @@ pub fn close(animate: bool) {
 }
 thread_local!(static CLOSING: RefCell<Option<Rc<Panel>>> = const { RefCell::new(None) });
 
+/// 앞 창이 바뀌었을 때 셸이 부른다. 패널이 앞자리를 얻지 못한 채 떠 있어도 다른 창을 쓰기 시작하면 닫는다.
+pub fn lost(to: HWND) {
+    if let Some(p) = current()
+        && p.born.elapsed() > Duration::from_millis(600)
+        && to != p.window.hwnd
+        && unsafe { GetForegroundWindow() } != p.window.hwnd
+        && apps::pid(to) != std::process::id() {
+            close(true);
+        }
+}
+
 /// 상태가 바뀌었을 때 셸이 부른다. 슬라이더를 끄는 중에는 건드리지 않는다.
 pub fn refresh() {
     if let Some(p) = current()
@@ -118,6 +150,7 @@ pub fn rebuild(theme: &Theme) {
 
 impl Panel {
     fn new(kind: Kind, monitor: &Monitor, theme: &Theme, animate: bool) -> Result<Rc<Self>> {
+        let before = unsafe { GetForegroundWindow() };
         let s = monitor.scale;
         let w = EDGE * 2.0 + if kind == Kind::Controls { CONTROLS_W } else { NOTES_W };
         let top = monitor.rect.top + (crate::menubar::HEIGHT * s) as i32;
@@ -129,7 +162,8 @@ impl Panel {
         let p = Rc::new_cyclic(|me: &Weak<Panel>| Panel {
             kind,
             monitor: *monitor,
-            theme: *theme,
+            theme: theme.over(crate::monitor::brightness(&RECT { left: left + (EDGE * s) as i32, top, right: monitor.rect.right, bottom: bottom.min(top + (640.0 * s) as i32) })),
+            dark_mode: theme.dark,
             window: Window::new(
                 Spec {
                     class: "MacThemePanel",
@@ -153,6 +187,8 @@ impl Panel {
             month: Cell::new(0),
             tx: RefCell::new(None),
             size: (w, ph as f32 / s),
+            born: Instant::now(),
+            before,
         });
         p.window.root.Children()?.InsertAtTop(&p.body)?;
         p.tx.replace(Some(system::watch(shell::hub().unwrap_or_default(), kind == Kind::Notes)));
@@ -168,10 +204,16 @@ impl Panel {
                 motion::appear(&p.body, 0.9)?;
             }
         }
+        #[cfg(debug_assertions)]
+        if crate::preview::data().is_some() {
+            let _ = unsafe { ShowWindow(p.window.hwnd, SW_SHOWNA) };
+            return Ok(p);
+        }
         unsafe {
             let _ = ShowWindow(p.window.hwnd, SW_SHOW);
         }
         crate::apps::front(p.window.hwnd);
+        unsafe { SetTimer(Some(p.window.hwnd), T_FRONT, 200, None) };
         Ok(p)
     }
     fn send(&self, c: Cmd) {
@@ -218,76 +260,90 @@ impl Panel {
 
     // ── 제어 센터 ──
 
-    /// 동그란 아이콘과 두 줄 글. `on`이 None이면 이 PC에 없는 기능이라 흐리게 보인다.
+    /// 켜진 기능은 어두운 배경에서는 흰 바탕에 강조색 아이콘, 밝은 배경에서는 강조색 바탕에 흰 아이콘으로 보인다.
+    fn lit(&self) -> (Rgba, Rgba) {
+        let white = Rgba::hex(0xFFFFFF);
+        if self.theme.dark { (white, self.theme.accent) } else { (self.theme.accent, white) }
+    }
+    /// 동그란 아이콘과 글. `on`이 None이면 이 PC에 없는 기능이라 꺼진 모습으로 보인다.
     fn switch(&self, x: f32, y: f32, icon: Icon, name: &str, note: &str, on: Option<bool>, f: impl Fn(&Panel, bool) + 'static) -> Result<()> {
-        let (w, h) = (CELL * 2.0 + GAP, CELL);
+        let (w, h) = (CELL * 2.0 + SPACE, CELL);
         let c = self.tile(x, y, w, h, h / 2.0)?;
         let lit = on == Some(true);
         let th = self.theme;
+        let (plate, ink) = if lit { self.lit() } else { (th.text().alpha(0.18), th.text()) };
         self.paint(&c, 0.0, 0.0, w, h, |k| {
-            let d = 42.0;
+            let d = 40.0;
             let p = (h - d) / 2.0;
-            k.fill_round(rect(p, p, d, d), d / 2.0, if lit { th.accent } else { th.fill() })?;
-            let ink = if lit { Rgba::hex(0xFFFFFF) } else { th.text() };
-            k.svg(&icon.svg(ink), 24.0, (p + 10.0, p + 10.0), 22.0)?;
+            k.fill_round(rect(p, p, d, d), d / 2.0, plate)?;
+            k.svg(&icon.svg(ink), 24.0, (p + 9.0, p + 9.0), 22.0)?;
             let tx = p + d + 8.0;
             let tw = w - tx - 12.0;
-            k.text(name, style(13.0, Weight::Semibold, th.text()), tx, h / 2.0 - 17.0, tw, Align::Left, false)?;
-            k.text(note, style(11.5, Weight::Regular, th.text2()), tx, h / 2.0 + 1.0, tw, Align::Left, false)
+            let (ns, bs) = (style(13.0, Weight::Semibold, th.text()), style(12.0, Weight::Regular, th.text2()));
+            let nh = measure(name, ns, tw, false).1;
+            if note.is_empty() {
+                return k.text(name, ns, tx, (h - nh) / 2.0, tw, Align::Left, false);
+            }
+            let top = (h - nh - 1.0 - measure(note, bs, tw, false).1) / 2.0;
+            k.text(name, ns, tx, top, tw, Align::Left, false)?;
+            k.text(note, bs, tx, top + nh + 1.0, tw, Align::Left, false)
         })?;
         self.click(&c, (x, y), (0.0, 0.0, w, h), h / 2.0, move |p| f(p, !lit))
     }
     fn round(&self, x: f32, y: f32, icon: Icon, lit: bool, f: impl Fn(&Panel) + 'static) -> Result<()> {
         let c = self.tile(x, y, CELL, CELL, CELL / 2.0)?;
-        let th = self.theme;
+        let (plate, ink) = self.lit();
+        let text = self.theme.text();
         self.paint(&c, 0.0, 0.0, CELL, CELL, |k| {
             if lit {
-                k.fill_round(rect(0.0, 0.0, CELL, CELL), CELL / 2.0, th.accent)?;
+                k.fill_round(rect(0.0, 0.0, CELL, CELL), CELL / 2.0, plate)?;
             }
-            k.svg(&icon.svg(if lit { Rgba::hex(0xFFFFFF) } else { th.text() }), 24.0, ((CELL - 26.0) / 2.0, (CELL - 26.0) / 2.0), 26.0)
+            k.svg(&icon.svg(if lit { ink } else { text }), 24.0, ((CELL - 30.0) / 2.0, (CELL - 30.0) / 2.0), 30.0)
         })?;
         self.click(&c, (x, y), (0.0, 0.0, CELL, CELL), CELL / 2.0, f)
     }
-    fn slider(&self, x: f32, y: f32, name: &str, icons: (Icon, Icon), v: f32, set: impl Fn(&Panel, f32) + 'static, more: Option<&'static str>) -> Result<()> {
-        let (w, h) = (CONTROLS_W, 72.0);
-        let c = self.tile(x, y, w, h, 24.0)?;
+    /// 제목을 누르면 해당 설정이 열린다. `side`는 막대 오른쪽의 동그란 단추.
+    fn slider(&self, x: f32, y: f32, name: &str, icons: (Icon, Icon), v: f32, set: impl Fn(&Panel, f32) + 'static, uri: &'static str, side: Option<Icon>) -> Result<()> {
+        let (w, h) = (CONTROLS_W, CELL);
+        let c = self.tile(x, y, w, h, 26.0)?;
         let th = self.theme;
+        let (cy, tx, right) = (46.0, 40.0, if side.is_some() { 80.0 } else { 40.0 });
+        let tw = w - tx - right;
         self.paint(&c, 0.0, 0.0, w, h, |k| {
-            k.text(name, style(13.0, Weight::Semibold, th.text()), 18.0, 11.0, w - 60.0, Align::Left, false)?;
-            k.svg(&icons.0.svg(th.text2()), 24.0, (15.0, 40.0), 18.0)?;
-            k.svg(&icons.1.svg(th.text2()), 24.0, (w - 35.0, 40.0), 20.0)?;
-            if more.is_some() {
-                k.svg(&Icon::ChevronRight.svg(th.text2()), 24.0, (w - 32.0, 12.0), 15.0)?;
+            k.text(name, style(13.0, Weight::Semibold, th.text()), 18.0, 12.0, w - 60.0, Align::Left, false)?;
+            k.svg(&icons.0.svg(th.text()), 24.0, (17.0, cy - 7.5), 15.0)?;
+            k.svg(&icons.1.svg(th.text()), 24.0, (tx + tw + 8.0, cy - 9.5), 19.0)?;
+            if let Some(i) = side {
+                k.fill_round(rect(w - 42.0, cy - 13.0, 26.0, 26.0), 13.0, th.text().alpha(0.18))?;
+                k.svg(&i.svg(th.text()), 24.0, (w - 37.0, cy - 8.0), 16.0)?;
             }
             Ok(())
         })?;
-        let (tx, tw, ty) = (42.0, w - 84.0, 49.0);
-        let track = gfx().round_rect(tw, 6.0, 3.0, th.text().alpha(0.16))?;
-        track.SetOffset(Vector3 { x: tx, y: ty - 3.0, z: 0.0 })?;
-        c.Children()?.InsertAtTop(&track)?;
-        let fill = gfx().round_rect(tw, 6.0, 3.0, th.accent)?;
-        fill.SetOffset(Vector3 { x: tx, y: ty - 3.0, z: 0.0 })?;
-        c.Children()?.InsertAtTop(&fill)?;
-        let knob = gfx().sprite(30.0, 26.0)?;
-        knob.SetBrush(&gfx().paint(30.0, 26.0, self.monitor.scale, |k| {
-            for i in 0..4 {
-                k.fill_round(rect(3.0 - i as f32 * 0.7, 5.0 - i as f32 * 0.4, 24.0 + i as f32 * 1.4, 17.0 + i as f32 * 1.4), 9.0, Rgba::hexa(0, 0.05))?;
-            }
-            k.fill_round(rect(3.0, 4.5, 24.0, 16.0), 8.0, Rgba::hex(0xFFFFFF))
-        })?)?;
-        c.Children()?.InsertAtTop(&knob)?;
-        let hit = Hit { rect: (x + tx - 10.0, y + ty - 14.0, tw + 20.0, 28.0), veil: None, act: Act::Slide { set: Rc::new(set), fill, knob, x: tx, w: tw } };
+        let bar = gfx().container()?;
+        bar.SetSize(Vector2 { x: tw, y: TRACK })?;
+        bar.SetOffset(Vector3 { x: tx, y: cy - TRACK / 2.0, z: 0.0 })?;
+        bar.SetClip(&gfx().clip_round(tw, TRACK, TRACK / 2.0)?)?;
+        let fill = gfx().sprite(tw, TRACK)?;
+        for (s, color) in [(&gfx().sprite(tw, TRACK)?, th.text().alpha(0.22)), (&fill, if th.dark { Rgba::hexa(0xFFFFFF, 0.92) } else { th.accent })] {
+            s.SetBrush(&gfx().compositor.CreateColorBrushWithColor(color.ui())?)?;
+            bar.Children()?.InsertAtTop(s)?;
+        }
+        c.Children()?.InsertAtTop(&bar)?;
+        self.click(&c, (x, y), (10.0, 6.0, w - 20.0, 26.0), 10.0, move |_| leave(uri))?;
+        if side.is_some() {
+            self.click(&c, (x, y), (w - 42.0, cy - 13.0, 26.0, 26.0), 13.0, move |_| leave(uri))?;
+        }
+        let hit = Hit { rect: (x + tx - 10.0, y + cy - 14.0, tw + 20.0, 28.0), veil: None, act: Act::Slide { set: Rc::new(set), fill, w: tw } };
         hit.show(v)?;
         self.hits.borrow_mut().push(Rc::new(hit));
-        if let Some(uri) = more {
-            self.click(&c, (x, y), (w - 38.0, 6.0, 28.0, 26.0), 8.0, move |_| leave(uri))?;
-        }
         Ok(())
     }
 
+    /// 배치는 macOS 제어 센터의 네 칸 격자를 따르고, macOS에만 있는 기능은 Windows에서 같은 일을 하는 기능으로 잇는다.
     fn controls(&self, d: &Data) -> Result<()> {
         let (x, mut y) = (EDGE, GAP);
-        let col = |i: usize| x + i as f32 * (CELL + GAP);
+        let step = CELL + SPACE;
+        let col = |i: usize| x + i as f32 * step;
         let on_off = |v: Option<bool>| match v {
             Some(true) => t("켬", "On"),
             Some(false) => t("끔", "Off"),
@@ -303,57 +359,47 @@ impl Panel {
             let up = !d.network.is_empty();
             self.switch(x, y, if up { Icon::Ethernet } else { Icon::WifiOff }, t("네트워크", "Network"), &name, Some(up), |_, _| leave("ms-settings:network"))?;
         }
-        self.switch(x, y + CELL + GAP, Icon::Bluetooth, "Bluetooth", on_off(d.bluetooth), d.bluetooth, {
-            let has = d.bluetooth.is_some();
-            move |p, on| if has { p.send(Cmd::Bluetooth(on)) } else { leave("ms-settings:bluetooth") }
-        })?;
         self.media(col(2), y, d)?;
-        y += (CELL + GAP) * 2.0;
+        y += step;
+
+        let bt = d.bluetooth;
+        self.round(x, y, Icon::Bluetooth, bt == Some(true), move |p| match bt {
+            Some(on) => p.send(Cmd::Bluetooth(!on)),
+            None => leave("ms-settings:bluetooth"),
+        })?;
+        self.round(col(1), y, Icon::Share, false, |_| leave("ms-settings:crossdevice"))?;
+        y += step;
 
         let quiet = d.quiet;
-        self.switch(x, y, Icon::Moon, t("방해금지", "Focus"), on_off(quiet), quiet, move |p, on| if quiet.is_some() { p.send(Cmd::Quiet(on)) } else { leave("ms-settings:notifications") })?;
-        self.round(col(2), y, Icon::Palette, self.theme.dark, |p| {
-            let to = if p.theme.dark { Appearance::Light } else { Appearance::Dark };
+        self.switch(x, y, Icon::Moon, t("집중 모드", "Focus"), if quiet == Some(true) { t("방해금지", "Do Not Disturb") } else { "" }, quiet, move |p, on| if quiet.is_some() { p.send(Cmd::Quiet(on)) } else { leave("ms-settings:notifications") })?;
+        self.round(col(2), y, Icon::Stage, false, |_| {
+            close(false);
+            power::task_view();
+        })?;
+        self.round(col(3), y, Icon::Project, false, |_| leave("ms-settings-displays-topology:projection"))?;
+        y += step;
+
+        if let Some(v) = d.brightness {
+            self.slider(x, y, t("디스플레이", "Display"), (Icon::Sun, Icon::Sun), v, |p, v| p.send(Cmd::Brightness(v)), "ms-settings:display", None)?;
+            y += step;
+        }
+        if let Some(v) = st.volume {
+            self.slider(x, y, t("사운드", "Sound"), (Icon::Speaker(1), Icon::Speaker(100)), v as f32 / 100.0, |_, v| shell::set_volume(v), "ms-settings:sound", Some(Icon::Output))?;
+            y += step;
+        }
+
+        self.round(x, y, Icon::Palette, self.dark_mode, |p| {
+            let to = if p.dark_mode { Appearance::Light } else { Appearance::Dark };
             state::set_appearance(to);
             shell::edit(|c| c.appearance = to);
         })?;
-        self.round(col(3), y, Icon::Capture, false, |_| leave("ms-screenclip:"))?;
-        y += CELL + GAP;
-
-        if let Some(v) = d.brightness {
-            self.slider(x, y, t("디스플레이", "Display"), (Icon::Sun, Icon::Sun), v, |p, v| p.send(Cmd::Brightness(v)), Some("ms-settings:display"))?;
-            y += 72.0 + GAP;
+        for (i, icon, uri) in [(1, Icon::Calculator, "calculator:"), (2, Icon::Timer, "ms-clock:"), (3, Icon::Capture, "ms-screenclip:")] {
+            self.round(col(i), y, icon, false, move |_| leave(uri))?;
         }
-        if let Some(v) = st.volume {
-            self.slider(x, y, t("사운드", "Sound"), (Icon::Speaker(0), Icon::Speaker(100)), v as f32 / 100.0, |_, v| shell::set_volume(v), Some("ms-settings:sound"))?;
-            y += 72.0 + GAP;
-        }
-
-        let mut i = 0;
-        if let Some((p, charging)) = st.battery {
-            let note = if charging { format!("{p}% · {}", t("충전 중", "Charging")) } else { format!("{p}%") };
-            self.switch(x, y, Icon::Battery(p, charging), t("배터리", "Battery"), &note, Some(false), |_, _| leave("ms-settings:batterysaver"))?;
-            i = 2;
-        }
-        let rest: [(Icon, fn(&Panel)); 4] = [
-            (Icon::Lock, |_| {
-                close(false);
-                power::lock();
-            }),
-            (Icon::Gear, |_| leave("ms-settings:")),
-            (Icon::Project, |_| leave("ms-settings-displays-topology:projection")),
-            (Icon::Moon, |_| {
-                close(false);
-                power::sleep();
-            }),
-        ];
-        for (icon, f) in rest.into_iter().take(4 - i) {
-            self.round(col(i), y, icon, false, f)?;
-            i += 1;
-        }
-        y += CELL + GAP;
+        y += step;
         // Windows에만 있는 기능(VPN, 핫스팟 등)으로 가는 길을 남겨 둔다.
-        self.pill(x, y, CONTROLS_W, t("Windows 빠른 설정 열기", "Open Windows Quick Settings"), |_| leave("ms-actioncenter:controlcenter/&showFooter=true"))
+        let (label, w) = (t("Windows 빠른 설정", "Windows Quick Settings"), 170.0);
+        self.pill(x + (CONTROLS_W - w) / 2.0, y, w, label, |_| leave("ms-actioncenter:controlcenter/&showFooter=true"))
     }
 
     fn pill(&self, x: f32, y: f32, w: f32, text: &str, f: impl Fn(&Panel) + 'static) -> Result<()> {
@@ -366,15 +412,15 @@ impl Panel {
     }
 
     fn media(&self, x: f32, y: f32, d: &Data) -> Result<()> {
-        let s = CELL * 2.0 + GAP;
-        let c = self.tile(x, y, s, s, 28.0)?;
+        let s = CELL * 2.0 + SPACE;
+        let c = self.tile(x, y, s, s, 34.0)?;
         let th = self.theme;
         let m = d.media.clone();
         let (title, artist) = m.as_ref().map_or((t("재생 중이 아님", "Not Playing").to_string(), String::new()), |m| (m.title.clone(), m.artist.clone()));
         let playing = m.as_ref().is_some_and(|m| m.playing);
         let ink = if m.is_some() { th.text() } else { th.text().alpha(0.28) };
         self.paint(&c, 0.0, 0.0, s, s, |k| {
-            let r = rect(14.0, 14.0, 44.0, 44.0);
+            let r = rect(16.0, 16.0, 46.0, 46.0);
             match m.as_ref().and_then(|m| m.art.as_ref()) {
                 Some(a) => {
                     let b = k.bitmap(a, ART, ART)?;
@@ -385,20 +431,20 @@ impl Panel {
                     })?;
                 }
                 None => {
-                    k.fill_round(r, 10.0, th.fill())?;
-                    k.svg(&Icon::Music.svg(th.text2()), 24.0, (24.0, 24.0), 24.0)?;
+                    k.fill_round(r, 12.0, th.text().alpha(0.14))?;
+                    k.svg(&Icon::Music.svg(th.text2()), 24.0, (27.0, 27.0), 24.0)?;
                 }
             }
-            k.text(&title, style(12.5, Weight::Semibold, th.text()), 14.0, 64.0, s - 28.0, Align::Left, false)?;
-            k.text(&artist, style(11.5, Weight::Regular, th.text2()), 14.0, 81.0, s - 28.0, Align::Left, false)?;
+            k.text(&title, style(13.0, Weight::Semibold, th.text()), 16.0, 70.0, s - 32.0, Align::Left, false)?;
+            k.text(&artist, style(12.0, Weight::Regular, th.text2()), 16.0, 88.0, s - 32.0, Align::Left, false)?;
             for (i, icon) in [Icon::Previous, if playing { Icon::Pause } else { Icon::Play }, Icon::Next].into_iter().enumerate() {
-                k.svg(&icon.svg(ink), 24.0, (s / 2.0 - 11.0 + (i as f32 - 1.0) * 42.0, 107.0), 22.0)?;
+                k.svg(&icon.svg(ink), 24.0, (s / 2.0 - 13.0 + (i as f32 - 1.0) * 43.0, 111.0), 26.0)?;
             }
             Ok(())
         })?;
         if m.is_some() {
             for (i, cmd) in [Cmd::Previous, Cmd::Toggle, Cmd::Next].into_iter().enumerate() {
-                self.click(&c, (x, y), (s / 2.0 - 18.0 + (i as f32 - 1.0) * 42.0, 100.0, 36.0, 36.0), 18.0, move |p| p.send(cmd.clone()))?;
+                self.click(&c, (x, y), (s / 2.0 - 18.0 + (i as f32 - 1.0) * 43.0, 106.0, 36.0, 36.0), 18.0, move |p| p.send(cmd.clone()))?;
             }
         }
         Ok(())
@@ -445,6 +491,10 @@ impl Panel {
         let line = measure("가", bs, 99.0, false).1;
         let body_h = if n.body.is_empty() { 0.0 } else { measure(&n.body, bs, tw, true).1.min(line * 4.0) };
         let h = (32.0 + 18.0 + body_h + 14.0).max(66.0);
+        // 화면 밖 알림은 자리만 잡아 둔다. 스크롤하면 다시 그린다.
+        if y + h < 0.0 || y > self.size.1 {
+            return Ok(y + h);
+        }
         let c = self.tile(x, y, NOTES_W, h, 20.0)?;
         let icon = if n.aumid.is_empty() { None } else { apps::icon(&format!(r"shell:AppsFolder\{}", n.aumid)) };
         self.paint(&c, 12.0, 14.0, 36.0, 36.0, |k| apps::draw_plate(k, icon.as_ref(), 36.0, &th))?;
@@ -496,7 +546,7 @@ impl Panel {
                 if today {
                     k.fill_round(rect(cx + cell / 2.0 - 13.0, cy, 26.0, 26.0), 13.0, th.accent)?;
                 }
-                let ink = if today { Rgba::hex(0xFFFFFF) } else if i.is_multiple_of(7) { Rgba::hex(0xE5484D) } else { th.text() };
+                let ink = if today { Rgba::hex(0xFFFFFF) } else if i.is_multiple_of(7) { if th.clear { th.text2() } else { Rgba::hex(0xE5484D) } } else { th.text() };
                 let st = style(13.0, if today { Weight::Bold } else { Weight::Medium }, ink);
                 let (_, dh) = measure("0", st, 99.0, false);
                 k.text(&d.to_string(), st, cx, cy + (26.0 - dh) / 2.0, cell, Align::Center, false)?;
@@ -542,12 +592,9 @@ impl Panel {
 
 impl Hit {
     fn show(&self, v: f32) -> Result<()> {
-        if let Act::Slide { fill, knob, x, w, .. } = &self.act {
-            let v = v.clamp(0.0, 1.0);
-            let fw = (w * v).max(1.0);
-            fill.SetSize(Vector2 { x: fw, y: 6.0 })?;
-            fill.SetClip(&gfx().clip_round(fw, 6.0, 3.0)?)?;
-            knob.SetOffset(Vector3 { x: x + w * v - 15.0, y: 49.0 - 12.5, z: 0.0 })?;
+        if let Act::Slide { fill, w, .. } = &self.act {
+            // 막대 전체는 이미 둥글게 잘려 있으므로 채운 길이만 바꾼다.
+            fill.SetSize(Vector2 { x: w * v.clamp(0.0, 1.0), y: TRACK })?;
         }
         Ok(())
     }
@@ -624,7 +671,7 @@ impl Handler for Panel {
                     }
                     Some(_) => {}
                     // 비어 있는 곳을 누르면 바깥을 누른 것과 같다.
-                    None => close(true),
+                    None => dismiss(),
                 }
             }
             WM_LBUTTONUP => {
@@ -644,12 +691,19 @@ impl Handler for Panel {
                     self.draw().log("스크롤");
                 }
             }
-            WM_KEYDOWN if VIRTUAL_KEY(wp.0 as u16) == VK_ESCAPE => close(true),
+            WM_KEYDOWN if VIRTUAL_KEY(wp.0 as u16) == VK_ESCAPE => dismiss(),
             WM_ACTIVATE if wp.0 & 0xFFFF == WA_INACTIVE as usize => {
                 if current().is_some_and(|p| p.window.hwnd == hwnd) {
                     close(true);
                 }
             }
+            // 앞서 닫힌 창 때문에 앞자리를 빼앗겼으면 한 번 더 가져온다.
+            WM_TIMER if wp.0 == T_FRONT => unsafe {
+                let _ = KillTimer(Some(hwnd), T_FRONT);
+                if GetForegroundWindow() != hwnd && current().is_some_and(|p| p.window.hwnd == hwnd) {
+                    apps::front(hwnd);
+                }
+            },
             WM_TIMER if wp.0 == T_CLOSE => {
                 let _ = unsafe { KillTimer(Some(hwnd), T_CLOSE) };
                 CLOSING.take();

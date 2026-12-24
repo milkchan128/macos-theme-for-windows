@@ -76,6 +76,24 @@ pub fn apple_family() -> Option<[(Weight, String); 4]> {
     Some([(Regular, regular), (Medium, medium), (Semibold, semibold), (Bold, bold)])
 }
 
+/// 이 PC에 설치된 Apple 글꼴에 로고 글자(U+F8FF)가 있으면 그 글꼴 이름. 로고 그림은 이 프로그램에 들어 있지 않다.
+pub fn apple_logo() -> bool {
+    thread_local!(static HAS: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() });
+    let find = || -> Option<bool> {
+        let name = apple_family()?.into_iter().find(|n| n.0 == Weight::Bold)?.1;
+        unsafe {
+            let mut col = None;
+            gfx().dwrite.cast::<IDWriteFactory>().ok()?.GetSystemFontCollection(&mut col, false).ok()?;
+            let col: IDWriteFontCollection = col?;
+            let (mut i, mut found) = (0, BOOL(0));
+            col.FindFamilyName(&HSTRING::from(name.as_str()), &mut i, &mut found).ok()?;
+            let font = col.GetFontFamily(i).ok()?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()?;
+            Some(found.as_bool() && font.HasCharacter(0xF8FF).ok()?.as_bool())
+        }
+    };
+    HAS.with(|h| *h.get_or_init(|| find().unwrap_or(false)))
+}
+
 fn load() -> Fonts {
     use Weight::*;
     if let Some(names) = apple_family() {

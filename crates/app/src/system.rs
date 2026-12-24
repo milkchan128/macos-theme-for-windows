@@ -73,6 +73,11 @@ pub fn data() -> Data {
 /// 돌려받은 송신기를 버리면 스레드가 끝난다.
 pub fn watch(hub: HWND, notes: bool) -> Sender<Cmd> {
     let (tx, rx) = channel();
+    #[cfg(debug_assertions)]
+    if let Some(d) = crate::preview::data() {
+        *DATA.lock().unwrap() = Some(d);
+        return tx;
+    }
     let hub = hub.0 as isize;
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };

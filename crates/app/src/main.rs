@@ -13,6 +13,8 @@ mod monitor;
 mod panel;
 mod policy;
 mod power;
+#[cfg(debug_assertions)]
+mod preview;
 mod settings;
 mod setup;
 mod shell;
@@ -59,6 +61,8 @@ fn main() {
             frames::release();
             0
         }
+        #[cfg(debug_assertions)]
+        Some("--preview") => preview::run(&args[1..]),
         Some("--autostart") => watchdog::run(true),
         _ => watchdog::run(false),
     };

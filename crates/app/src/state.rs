@@ -61,6 +61,15 @@ fn current_wallpaper() -> String {
 pub fn wallpaper_file(i: usize) -> PathBuf {
     exe_dir().join("wallpapers").join(format!("{}.jpg", WALLPAPERS[i]))
 }
+/// 지금 화면에 보이는 배경화면 파일
+pub fn wallpaper_path() -> Option<PathBuf> {
+    Some(PathBuf::from(current_wallpaper())).filter(|p| p.is_file())
+}
+/// 그림 없이 단색만 쓸 때의 바탕색 (R, G, B)
+pub fn wallpaper_color() -> Option<[u8; 3]> {
+    let c = unsafe { desktop().ok()?.GetBackgroundColor().ok()? }.0;
+    Some([c as u8, (c >> 8) as u8, (c >> 16) as u8])
+}
 /// 지금 쓰는 배경화면 번호. 우리 것이 아니면 3.
 pub fn wallpaper_index() -> usize {
     let now = current_wallpaper().to_lowercase();

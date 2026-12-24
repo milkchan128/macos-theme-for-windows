@@ -184,6 +184,9 @@ unsafe extern "system" fn event(_: HWINEVENTHOOK, ev: u32, hwnd: HWND, object: i
             (EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED | EVENT_SYSTEM_FOREGROUND | EVENT_SYSTEM_MINIMIZEEND, Some(f)) => f.consider(hwnd),
             _ => {}
         }
+        if ev == EVENT_SYSTEM_FOREGROUND {
+            crate::panel::lost(hwnd);
+        }
         if matches!(ev, EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED) && s.cfg.borrow().banners_top {
             crate::banner::consider(hwnd);
         }
@@ -470,7 +473,9 @@ impl Shell {
                 WM_SETTINGCHANGE => {
                     let theme = Theme::load(&self.cfg.borrow());
                     motion::refresh(self.cfg.borrow().reduce_motion);
-                    if theme != self.theme.get() {
+                    // 배경화면이 바뀌어 메뉴 막대 글자가 묻히게 되면 색을 다시 고른다.
+                    let paper = wp.0 == SPI_SETDESKWALLPAPER.0 as usize && self.bars.borrow().iter().any(|b| b.stale());
+                    if paper || theme != self.theme.get() {
                         SetTimer(Some(hwnd), T_REBUILD, 150, None);
                     }
                     return None;
@@ -686,6 +691,10 @@ pub fn set_volume(v: f32) {
     }
 }
 pub fn status() -> Status {
+    #[cfg(debug_assertions)]
+    if let Some(s) = crate::preview::status() {
+        return s;
+    }
     shell().map(|s| s.status.borrow().clone()).unwrap_or_default()
 }
 pub fn hub() -> Option<HWND> {

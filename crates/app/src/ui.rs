@@ -88,7 +88,7 @@ impl Ui {
         let (pw, ph) = (((w + SHADOW * 2.0) * s) as i32, ((h + SHADOW * 2.0) * s) as i32);
         let (x, y) = ((mon.work.left + mon.work.right - pw) / 2, (mon.work.top + mon.work.bottom - ph) / 2);
         let g = gfx();
-        let glass = Glass::new(&theme, theme::WINDOW_RADIUS, s, true)?;
+        let glass = Glass::new(&theme.dense(), theme::WINDOW_RADIUS, s, true)?;
         glass.resize(w, h)?;
         glass.root.SetOffset(v3(SHADOW, SHADOW))?;
         // 사이드바는 유리 그대로 두고 내용 쪽만 불투명하게 덮어 글자가 또렷하게 보이도록 한다.

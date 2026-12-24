@@ -11,7 +11,7 @@ use kit::gfx::{Canvas, gfx, rect};
 use kit::glass::Glass;
 use kit::i18n::{kst_now, korean, t};
 use kit::icons::Icon;
-use kit::text::{Align, Style, Weight, measure, style};
+use kit::text::{apple_logo, Align, Style, Weight, measure, style};
 use kit::theme::Theme;
 use kit::window::{Handler, Spec, Window, point};
 use kit::windows::UI::Composition::*;
@@ -54,19 +54,34 @@ pub struct MenuBar {
     pub window: Window,
     glass: Glass,
     hover: SpriteVisual,
+    /// 배경화면 밝기에 맞춘 색. 막대에서 여는 메뉴와 패널에는 설정한 색 그대로인 `base`를 넘긴다.
     theme: Theme,
+    base: Theme,
     slots: RefCell<Vec<Slot>>,
     over: RefCell<Option<Id>>,
     tracking: Cell<bool>,
 }
 
+/// Windows에서 투명 효과를 껐으면 막대도 불투명하게 그린다.
+fn see_through() -> bool {
+    kit::theme::transparency()
+}
+/// PC에 설치된 Apple 글꼴의 로고 글자
+fn mark(c: kit::gfx::Rgba) -> (String, f32, Paint<'static>) {
+    let st = style(17.0, Weight::Bold, c);
+    let (w, h) = measure("\u{F8FF}", st, 99.0, false);
+    ("apple".into(), 31.0, Box::new(move |k| k.text("\u{F8FF}", st, (31.0 - w) / 2.0, (HEIGHT - h) / 2.0 - 0.5, w + 2.0, Align::Left, false)))
+}
 type Paint<'a> = Box<dyn Fn(&Canvas) -> Result<()> + 'a>;
 
 impl MenuBar {
     pub fn new(monitor: Monitor, theme: Theme) -> Result<Rc<Self>> {
         let h = (HEIGHT * monitor.scale).round() as i32;
         let r = monitor.rect;
-        let glass = Glass::new(&theme, 0.0, monitor.scale, false)?;
+        // 배경화면이 그대로 비치도록 유리 대신 투명하게 두고, 글자색만 배경 밝기에 맞춘다.
+        let base = theme;
+        let theme = if see_through() { theme.on(crate::monitor::wallpaper_brightness(&monitor, HEIGHT)) } else { theme };
+        let glass = Glass::bare(&theme, !see_through())?;
         glass.resize(monitor.width() as f32 / monitor.scale, HEIGHT)?;
         let hover = gfx().round_rect(10.0, HEIGHT - 6.0, 6.0, theme.text().alpha(0.12))?;
         hover.SetOpacity(0.0)?;
@@ -89,12 +104,17 @@ impl MenuBar {
             glass,
             hover,
             theme,
+            base,
             slots: RefCell::new(vec![]),
             over: RefCell::new(None),
             tracking: Cell::new(false),
         });
         bar.window.root.Children()?.InsertAtTop(&bar.glass.root)?;
         Ok(bar)
+    }
+    /// 배경화면이 바뀌어 글자색이 맞지 않게 되었는지
+    pub fn stale(&self) -> bool {
+        see_through() && self.theme.on(crate::monitor::wallpaper_brightness(&self.monitor, HEIGHT)).dark != self.theme.dark
     }
     pub fn reserved(&self) -> i32 {
         (HEIGHT * self.monitor.scale).round() as i32
@@ -124,7 +144,7 @@ impl MenuBar {
             (sig, tw + 18.0, Box::new(move |k| k.text(&s, st, 9.0, (HEIGHT - th) / 2.0, tw + 2.0, Align::Left, false)))
         };
 
-        let mut left = vec![(Id::Logo, icon(Icon::Logo, 17.0)), (Id::App, text(app.to_string(), Weight::Bold))];
+        let mut left = vec![(Id::Logo, if apple_logo() { mark(c) } else { icon(Icon::Logo, 17.0) }), (Id::App, text(app.to_string(), Weight::Bold))];
         if shell::active_window().is_some() {
             left.push((Id::Window, text(t("윈도우", "Window").into(), Weight::Medium)));
         }
@@ -264,7 +284,7 @@ impl MenuBar {
         let s = self.monitor.scale;
         let y = self.monitor.rect.top + (HEIGHT * s) as i32 + (3.0 * s) as i32;
         let left = (self.monitor.rect.left + (x * s) as i32, y);
-        let open = |items: &[Item], at, a| menu::popup(items, at, a, &self.monitor, &self.theme);
+        let open = |items: &[Item], at, a| menu::popup(items, at, a, &self.monitor, &self.base);
         match id {
             Id::Tray(h, uid) => shell::tray_click(h, uid, right, double, POINT { x: left.0 + (w * s / 2.0) as i32, y }),
             Id::Sound if right => shell::toggle_mute(),
@@ -291,10 +311,10 @@ impl MenuBar {
                     Some(3) => shell::open_settings(if update { "update" } else { "" }),
                     Some(5) => apps::launch("taskmgr.exe", ""),
                     Some(7) => crate::power::sleep(),
-                    Some(8) => crate::power::confirm(crate::power::Action::Restart, &self.monitor, &self.theme),
-                    Some(9) => crate::power::confirm(crate::power::Action::Shutdown, &self.monitor, &self.theme),
+                    Some(8) => crate::power::confirm(crate::power::Action::Restart, &self.monitor, &self.base),
+                    Some(9) => crate::power::confirm(crate::power::Action::Shutdown, &self.monitor, &self.base),
                     Some(11) => crate::power::lock(),
-                    Some(12) => crate::power::confirm(crate::power::Action::Logoff, &self.monitor, &self.theme),
+                    Some(12) => crate::power::confirm(crate::power::Action::Logoff, &self.monitor, &self.base),
                     _ => {}
                 }
             }
@@ -345,9 +365,9 @@ impl MenuBar {
                     }
                 }
             }
-            Id::Clock => panel::toggle(panel::Kind::Notes, &self.monitor, &self.theme),
+            Id::Clock => panel::toggle(panel::Kind::Notes, &self.monitor, &self.base),
             Id::Input => crate::power::keys(&[VK_HANGUL]),
-            Id::Controls | Id::Sound | Id::Net | Id::Battery => panel::toggle(panel::Kind::Controls, &self.monitor, &self.theme),
+            Id::Controls | Id::Sound | Id::Net | Id::Battery => panel::toggle(panel::Kind::Controls, &self.monitor, &self.base),
         }
         self.set_hover(None).log("메뉴 막대");
     }

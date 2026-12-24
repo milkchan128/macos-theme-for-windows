@@ -1,8 +1,14 @@
 //! Liquid Glass 재질: 뒤 배경 흐림 + 색 + 밝은 테두리 + 그림자.
 use crate::gfx::{Rgba, gfx, rect};
+use crate::LogErr;
 use crate::theme::Theme;
 use windows::UI::Composition::*;
+use std::cell::OnceCell;
+use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::Effects::*;
+use windows::Win32::Foundation::{E_BOUNDS, E_NOTIMPL};
 use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::System::WinRT::Graphics::Direct2D::*;
 use windows::core::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -29,7 +35,7 @@ impl Glass {
 
         if shadow {
             let s = g.sprite(0.0, 0.0)?;
-            s.SetBrush(&shadow_brush(radius, scale, if theme.dark { 0.50 } else { 0.26 })?)?;
+            s.SetBrush(&shadow_brush(radius, scale, match (theme.clear, theme.dark) { (true, true) => 0.30, (false, true) => 0.50, _ => 0.22 })?)?;
             s.SetOffset(Vector3 { x: -SHADOW, y: -SHADOW + 6.0, z: 0.0 })?;
             s.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
             s.SetSize(Vector2 { x: SHADOW * 2.0, y: SHADOW * 2.0 })?;
@@ -47,7 +53,7 @@ impl Glass {
         };
         let mut tint = theme.glass();
         if theme.clear {
-            add(&c.CreateHostBackdropBrush()?.cast()?)?;
+            add(&backdrop()?)?;
         } else {
             tint.3 = 1.0;
         }
@@ -59,10 +65,94 @@ impl Glass {
         Ok(Self { root, content, clip })
     }
 
+    /// 흐림과 테두리 없이 내용만 담는 판. `fill`이면 불투명한 색을 깐다.
+    pub fn bare(theme: &Theme, fill: bool) -> Result<Self> {
+        let g = gfx();
+        let (root, content) = (g.container()?, g.container()?);
+        if fill {
+            let s = g.sprite(0.0, 0.0)?;
+            s.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+            s.SetBrush(&g.compositor.CreateColorBrushWithColor(theme.glass().alpha(1.0).ui())?)?;
+            root.Children()?.InsertAtBottom(&s)?;
+        }
+        root.Children()?.InsertAtTop(&content)?;
+        Ok(Self { root, content, clip: g.compositor.CreateRoundedRectangleGeometry()? })
+    }
+
     pub fn resize(&self, w: f32, h: f32) -> Result<()> {
         let size = Vector2 { x: w, y: h };
         self.clip.SetSize(size)?;
         self.root.SetSize(size)
+    }
+}
+
+/// 뒤 배경의 색을 진하게 살리는 Direct2D 색 행렬 효과. 흐림은 Windows가 이미 넣어 준다.
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Vivid;
+const SATURATION: f32 = 1.55;
+
+impl IGraphicsEffect_Impl for Vivid_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::new())
+    }
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+impl IGraphicsEffectSource_Impl for Vivid_Impl {}
+impl IGraphicsEffectD2D1Interop_Impl for Vivid_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1ColorMatrix)
+    }
+    fn GetNamedPropertyMapping(&self, _: &PCWSTR, _: *mut u32, _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(3)
+    }
+    fn GetProperty(&self, index: u32) -> Result<IPropertyValue> {
+        match index {
+            0 => PropertyValue::CreateSingleArray(&saturate(SATURATION))?,
+            1 => PropertyValue::CreateUInt32(Common::D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED.0 as u32)?,
+            2 => PropertyValue::CreateBoolean(true)?,
+            _ => return Err(E_BOUNDS.into()),
+        }
+        .cast()
+    }
+    fn GetSource(&self, index: u32) -> Result<IGraphicsEffectSource> {
+        if index == 0 { CompositionEffectSourceParameter::Create(h!("back"))?.cast() } else { Err(E_BOUNDS.into()) }
+    }
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+}
+/// 밝기는 그대로 두고 채도만 바꾸는 5×4 행렬. 행은 입력, 열은 출력이다.
+fn saturate(s: f32) -> [f32; 20] {
+    let mut m = [0.0; 20];
+    for (i, l) in [0.2126, 0.7152, 0.0722].into_iter().enumerate() {
+        for o in 0..3 {
+            m[i * 4 + o] = l * (1.0 - s) + if i == o { s } else { 0.0 };
+        }
+    }
+    m[15] = 1.0;
+    m
+}
+/// 효과를 만들 수 없는 PC에서는 흐린 배경만 쓴다.
+fn backdrop() -> Result<CompositionBrush> {
+    thread_local!(static FACTORY: OnceCell<Option<CompositionEffectFactory>> = const { OnceCell::new() });
+    let c = &gfx().compositor;
+    let host = c.CreateHostBackdropBrush()?;
+    let make = || -> Result<CompositionEffectFactory> {
+        let effect: IGraphicsEffect = Vivid.into();
+        c.CreateEffectFactory(&effect)
+    };
+    let brush = FACTORY.with(|f| f.get_or_init(|| make().log("유리 효과")).as_ref().map(|f| f.CreateBrush()));
+    match brush {
+        Some(Ok(b)) => {
+            b.SetSourceParameter(h!("back"), &host)?;
+            b.cast()
+        }
+        _ => host.cast(),
     }
 }
 
@@ -76,11 +166,11 @@ fn nine(inset: f32, scale: f32, source: CompositionSurfaceBrush, hollow: bool) -
     n.cast()
 }
 
-/// 위쪽은 밝고 아래쪽은 옅은 하이라이트와, 유리를 배경에서 떼어 놓는 어두운 바깥선.
+/// 왼쪽 위와 오른쪽 아래가 밝은 테두리 빛과, 유리를 배경에서 떼어 놓는 옅은 바깥선.
 fn edge_brush(theme: &Theme, radius: f32, scale: f32) -> Result<CompositionBrush> {
     let inset = radius + 4.0;
     let s = inset * 2.0 + 4.0;
-    let (hi, lo, line) = if theme.dark { (0.42, 0.10, 0.55) } else { (0.95, 0.35, 0.14) };
+    let (hi, lo, line) = if theme.dark { (0.62, 0.16, if theme.clear { 0.22 } else { 0.55 }) } else { (1.0, 0.42, 0.12) };
     let src = gfx().paint(s, s, scale, |c| {
         let px = 1.0 / c.scale;
         let ring = |d: f32, w: f32, b: &ID2D1Brush| unsafe {
@@ -89,10 +179,13 @@ fn edge_brush(theme: &Theme, radius: f32, scale: f32) -> Result<CompositionBrush
         };
         let white = |a| Rgba::hexa(0xFFFFFF, a);
         // 안쪽으로 번지는 빛은 가장자리에서 꺾여 보이는 느낌을 만든다.
-        let glow = c.gradient((0.0, 0.0), (0.0, s), &[(0.0, white(hi * 0.16)), (0.4, white(0.0)), (1.0, white(lo * 0.3))])?;
-        ring(2.0, 3.0, &glow.cast()?);
-        let bright = c.gradient((0.0, 0.0), (s * 0.7, s), &[(0.0, white(hi)), (0.45, white(lo * 0.5)), (1.0, white(lo + 0.12))])?;
-        ring(px * 1.5, px, &bright.cast()?);
+        for (d, w, k) in [(4.5, 9.0, 0.05), (3.0, 6.0, 0.07), (1.8, 3.0, 0.12)] {
+            let glow = c.gradient((0.0, 0.0), (s, s), &[(0.0, white(hi * k)), (0.42, white(lo * k * 0.6)), (0.58, white(lo * k * 0.6)), (1.0, white(hi * k * 0.9))])?;
+            ring(d, w, &glow.cast()?);
+        }
+        let bright = c.gradient((0.0, 0.0), (s, s), &[(0.0, white(hi)), (0.36, white(lo)), (0.64, white(lo)), (1.0, white(hi * 0.8))])?;
+        let edge = 1.1_f32.max(px);
+        ring(px + edge / 2.0, edge, &bright.cast()?);
         ring(px * 0.5, px, &c.brush(Rgba::hexa(0x000000, line))?.cast()?);
         Ok(())
     })?;
@@ -116,4 +209,18 @@ fn shadow_brush(radius: f32, scale: f32, alpha: f32) -> Result<CompositionBrush>
         Ok(())
     })?;
     nine(inset, k, src, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn 채도_행렬은_회색과_밝기를_바꾸지_않는다() {
+        let m = saturate(1.8);
+        for o in 0..3 {
+            assert!((m[o] + m[4 + o] + m[8 + o] - 1.0).abs() < 1e-5);
+        }
+        assert_eq!((m[15], m[3], m[16]), (1.0, 0.0, 0.0));
+        assert!(saturate(1.0).iter().enumerate().all(|(i, v)| (v - if i % 5 == 0 && i < 16 { 1.0 } else { 0.0 }).abs() < 1e-6));
+    }
 }

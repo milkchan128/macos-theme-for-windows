@@ -298,8 +298,8 @@ fn windows(p: &mut Page, c: &Config) -> Result<()> {
     let r = row(t("신호등 단추", "Traffic Light Buttons"), if policy::verified() { flip(c.titlebars, |c, v| c.titlebars = v) } else { Tail::Value(t("지원하지 않는 Windows 버전", "Unsupported Windows version").into()) });
     let e = if policy::verified() { flip(c.explorer, |c, v| c.explorer = v) } else { Tail::Value(t("지원하지 않는 Windows 버전", "Unsupported Windows version").into()) };
     p.group(vec![r.note(t(
-        "Windows 기본 제목 표시줄을 쓰는 앱에 적용됩니다. 게임, 백신, 금융 보안 프로그램에는 적용하지 않습니다.",
-        "Applies to apps that use the standard Windows title bar. Games, antivirus and banking security software are left alone.",
+        "일반 앱의 창에 적용됩니다. 게임, 백신, 금융 보안 프로그램에는 적용하지 않습니다.",
+        "Applies to ordinary app windows. Games, antivirus and banking security software are left alone.",
     )), row(t("파일 탐색기 꾸미기", "Style File Explorer"), e)])?;
     p.heading(t("적용하지 않을 앱", "Excluded Apps"))?;
     let mut rows: Vec<_> = c

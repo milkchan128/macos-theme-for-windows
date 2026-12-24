@@ -41,6 +41,10 @@ pub fn confirm(a: Action, mon: &Monitor, theme: &Theme) {
 pub fn sleep() {
     let _ = unsafe { SetSuspendState(0, 0, 0) };
 }
+/// 열린 창을 모두 펼쳐 보여 주는 Windows 작업 보기
+pub fn task_view() {
+    keys(&[VK_LWIN, VK_TAB]);
+}
 pub fn lock() {
     let _ = unsafe { LockWorkStation() };
 }

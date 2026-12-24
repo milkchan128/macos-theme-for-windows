@@ -112,7 +112,7 @@ fn run(items: &[Item], at: (i32, i32), anchor: Anchor, mon: &Monitor, theme: &Th
     let x = x.clamp(mon.rect.left + m, (mon.rect.right - ww - m).max(mon.rect.left + m));
     let y = y.clamp(mon.rect.top + m, (mon.rect.bottom - wh - m).max(mon.rect.top + m));
 
-    let glass = Glass::new(theme, 11.0, s, true)?;
+    let glass = Glass::new(&theme.dense(), 11.0, s, true)?;
     glass.resize(w, h)?;
     glass.root.SetOffset(Vector3 { x: SHADOW, y: SHADOW, z: 0.0 })?;
     let highlight = gfx().round_rect(w - EDGE * 2.0, ROW, 7.0, theme.accent)?;
