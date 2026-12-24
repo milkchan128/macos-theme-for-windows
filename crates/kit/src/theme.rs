@@ -70,9 +70,9 @@ impl Theme {
     }
     /// 유리 위에 덮는 색. 슬라이더 값에 따라 비침이 달라진다.
     pub fn glass(&self) -> Rgba {
-        // 기본값 근처에서는 거의 투명하고, 끝으로 갈수록 빠르게 짙어진다.
+        // 뒤의 무늬가 은은하게만 비치도록 바닥에 옅은 색을 깔고, 끝으로 갈수록 빠르게 짙어진다.
         let t = self.tint.powf(1.5);
-        self.pick(Rgba::hexa(0xFAFAFC, 0.10 + 0.82 * t), Rgba::hexa(0x1C1C1F, 0.14 + 0.76 * t))
+        self.pick(Rgba::hexa(0xFAFAFC, 0.20 + 0.72 * t), Rgba::hexa(0x1C1C1F, 0.22 + 0.68 * t))
     }
 }
 

@@ -66,6 +66,42 @@ pub fn brightness(r: &RECT) -> Option<f32> {
         (ok && lines == N).then(|| luma(&px)).flatten()
     }
 }
+/// 배경화면에서 화면의 `area`(0~1 비율: 왼쪽, 위, 오른쪽, 아래) 뒤에 놓이는 부분을 작고 흐리게 만든다.
+/// GPU가 없거나 배터리 절약 모드라 Windows가 뒤 배경을 흐려 주지 못할 때 유리 뒤에 깐다. 투명 효과를 직접 껐으면 쓰지 않는다.
+pub fn still(m: &Monitor, theme: &kit::theme::Theme, area: [f32; 4]) -> Option<kit::glass::Still> {
+    if theme.clear || !kit::theme::transparency() {
+        return None;
+    }
+    let (w, h) = (192usize, (192 * (m.rect.bottom - m.rect.top) / m.width().max(1)).max(1) as usize);
+    let px = match crate::state::wallpaper_path() {
+        Some(f) => kit::image::cover(&f, w as u32, h as u32).ok()?,
+        None => crate::state::wallpaper_color().map(|[r, g, b]| [b, g, r, 255].repeat(w * h))?,
+    };
+    let at = |v: f32, n: usize| ((v * n as f32) as usize).min(n - 1);
+    let (l, t) = (at(area[0], w), at(area[1], h));
+    let (r, b) = (at(area[2], w).max(l + 1), at(area[3], h).max(t + 1));
+    Some(kit::glass::Still { px: soften(&px, w, h, [l, t, r, b]), w: (r - l) as u32, h: (b - t) as u32 })
+}
+/// `r`(왼쪽, 위, 오른쪽, 아래) 안을 상자 흐림 세 번으로 흐린다. 둘레의 픽셀도 섞는다.
+fn soften(px: &[u8], w: usize, h: usize, r: [usize; 4]) -> Vec<u8> {
+    const N: isize = 4;
+    let mut a = px.to_vec();
+    for _ in 0..3 {
+        for (step, len, lines) in [(1isize, w, h), (w as isize, h, w)] {
+            let src = a.clone();
+            for line in 0..lines {
+                let start = if step == 1 { line * w } else { line };
+                for i in 0..len {
+                    for c in 0..4 {
+                        let sum: u32 = (-N..=N).map(|d| src[(start + (i as isize + d).clamp(0, len as isize - 1) as usize * step as usize) * 4 + c] as u32).sum();
+                        a[(start + i * step as usize) * 4 + c] = (sum / (2 * N as u32 + 1)) as u8;
+                    }
+                }
+            }
+        }
+    }
+    (r[1]..r[3]).flat_map(|y| a[(y * w + r[0]) * 4..(y * w + r[2]) * 4].to_vec()).collect()
+}
 /// 배경화면 맨 위 `height` DIP 줄의 밝기. 메뉴 막대 아래에는 늘 배경화면만 있으므로 화면 대신 그림 파일을 읽는다.
 pub fn wallpaper_brightness(m: &Monitor, height: f32) -> Option<f32> {
     let Some(file) = crate::state::wallpaper_path() else {
@@ -79,6 +115,11 @@ pub fn wallpaper_brightness(m: &Monitor, height: f32) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn 흐린_조각은_크기가_맞고_단색을_바꾸지_않는다() {
+        let px = [10, 200, 90, 255].repeat(20 * 12);
+        assert_eq!(super::soften(&px, 20, 12, [4, 8, 16, 12]), [10, 200, 90, 255].repeat(12 * 4));
+    }
     #[test]
     fn 밝기는_검정_0_하양_1이다() {
         assert_eq!(super::luma(&[0, 0, 0, 255]), Some(0.0));

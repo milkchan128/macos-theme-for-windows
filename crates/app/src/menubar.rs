@@ -11,7 +11,7 @@ use kit::gfx::{Canvas, gfx, rect};
 use kit::glass::Glass;
 use kit::i18n::{kst_now, korean, t};
 use kit::icons::Icon;
-use kit::text::{apple_logo, Align, Style, Weight, measure, style};
+use kit::text::{Align, Style, Weight, measure, style};
 use kit::theme::Theme;
 use kit::window::{Handler, Spec, Window, point};
 use kit::windows::UI::Composition::*;
@@ -53,6 +53,8 @@ pub struct MenuBar {
     pub monitor: Monitor,
     pub window: Window,
     glass: Glass,
+    /// 배경화면 조각을 깔아 두었는지
+    still: bool,
     hover: SpriteVisual,
     /// 배경화면 밝기에 맞춘 색. 막대에서 여는 메뉴와 패널에는 설정한 색 그대로인 `base`를 넘긴다.
     theme: Theme,
@@ -66,22 +68,17 @@ pub struct MenuBar {
 fn see_through() -> bool {
     kit::theme::transparency()
 }
-/// PC에 설치된 Apple 글꼴의 로고 글자
-fn mark(c: kit::gfx::Rgba) -> (String, f32, Paint<'static>) {
-    let st = style(17.0, Weight::Bold, c);
-    let (w, h) = measure("\u{F8FF}", st, 99.0, false);
-    ("apple".into(), 31.0, Box::new(move |k| k.text("\u{F8FF}", st, (31.0 - w) / 2.0, (HEIGHT - h) / 2.0 - 0.5, w + 2.0, Align::Left, false)))
-}
 type Paint<'a> = Box<dyn Fn(&Canvas) -> Result<()> + 'a>;
 
 impl MenuBar {
     pub fn new(monitor: Monitor, theme: Theme) -> Result<Rc<Self>> {
         let h = (HEIGHT * monitor.scale).round() as i32;
         let r = monitor.rect;
-        // 배경화면이 그대로 비치도록 유리 대신 투명하게 두고, 글자색만 배경 밝기에 맞춘다.
+        // 뒤의 배경화면을 흐려 비추고, 글자색은 배경 밝기에 맞춘다.
         let base = theme;
         let theme = if see_through() { theme.on(crate::monitor::wallpaper_brightness(&monitor, HEIGHT)) } else { theme };
-        let glass = Glass::bare(&theme, !see_through())?;
+        let still = crate::monitor::still(&monitor, &theme, [0.0, 0.0, 1.0, h as f32 / (r.bottom - r.top).max(1) as f32]);
+        let glass = Glass::over(&theme, 0.0, monitor.scale, false, still.as_ref())?;
         glass.resize(monitor.width() as f32 / monitor.scale, HEIGHT)?;
         let hover = gfx().round_rect(10.0, HEIGHT - 6.0, 6.0, theme.text().alpha(0.12))?;
         hover.SetOpacity(0.0)?;
@@ -102,6 +99,7 @@ impl MenuBar {
             )
             .expect("메뉴 막대 창"),
             glass,
+            still: still.is_some(),
             hover,
             theme,
             base,
@@ -112,9 +110,9 @@ impl MenuBar {
         bar.window.root.Children()?.InsertAtTop(&bar.glass.root)?;
         Ok(bar)
     }
-    /// 배경화면이 바뀌어 글자색이 맞지 않게 되었는지
+    /// 배경화면이 바뀌어 글자색이나 깔아 둔 조각이 맞지 않게 되었는지
     pub fn stale(&self) -> bool {
-        see_through() && self.theme.on(crate::monitor::wallpaper_brightness(&self.monitor, HEIGHT)).dark != self.theme.dark
+        self.still || see_through() && self.theme.on(crate::monitor::wallpaper_brightness(&self.monitor, HEIGHT)).dark != self.theme.dark
     }
     pub fn reserved(&self) -> i32 {
         (HEIGHT * self.monitor.scale).round() as i32
@@ -144,7 +142,7 @@ impl MenuBar {
             (sig, tw + 18.0, Box::new(move |k| k.text(&s, st, 9.0, (HEIGHT - th) / 2.0, tw + 2.0, Align::Left, false)))
         };
 
-        let mut left = vec![(Id::Logo, if apple_logo() { mark(c) } else { icon(Icon::Logo, 17.0) }), (Id::App, text(app.to_string(), Weight::Bold))];
+        let mut left = vec![(Id::Logo, icon(Icon::Apple, 17.0)), (Id::App, text(app.to_string(), Weight::Bold))];
         if shell::active_window().is_some() {
             left.push((Id::Window, text(t("윈도우", "Window").into(), Weight::Medium)));
         }

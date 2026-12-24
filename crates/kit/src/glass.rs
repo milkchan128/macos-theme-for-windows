@@ -22,8 +22,18 @@ pub struct Glass {
     pub clip: CompositionRoundedRectangleGeometry,
 }
 
+/// 유리 뒤에 까는 흐린 배경화면 조각(BGRA). Windows가 뒤 배경을 흐려 주지 못하는 PC에서 쓴다.
+pub struct Still {
+    pub px: Vec<u8>,
+    pub w: u32,
+    pub h: u32,
+}
+
 impl Glass {
     pub fn new(theme: &Theme, radius: f32, scale: f32, shadow: bool) -> Result<Self> {
+        Self::over(theme, radius, scale, shadow, None)
+    }
+    pub fn over(theme: &Theme, radius: f32, scale: f32, shadow: bool, still: Option<&Still>) -> Result<Self> {
         let g = gfx();
         let c = &g.compositor;
         let root = g.container()?;
@@ -52,7 +62,15 @@ impl Glass {
             Ok(())
         };
         let mut tint = theme.glass();
-        if theme.clear {
+        let theme = &Theme { clear: theme.clear || still.is_some(), ..*theme };
+        if let Some(s) = still {
+            let b = g.paint(s.w as f32, s.h as f32, 1.0, |k| {
+                k.draw_bitmap(&k.bitmap(&s.px, s.w, s.h)?, rect(0.0, 0.0, s.w as f32, s.h as f32));
+                Ok(())
+            })?;
+            b.SetStretch(CompositionStretch::Fill)?;
+            add(&b.cast()?)?;
+        } else if theme.clear {
             add(&backdrop()?)?;
         } else {
             tint.3 = 1.0;
@@ -65,20 +83,6 @@ impl Glass {
         Ok(Self { root, content, clip })
     }
 
-    /// 흐림과 테두리 없이 내용만 담는 판. `fill`이면 불투명한 색을 깐다.
-    pub fn bare(theme: &Theme, fill: bool) -> Result<Self> {
-        let g = gfx();
-        let (root, content) = (g.container()?, g.container()?);
-        if fill {
-            let s = g.sprite(0.0, 0.0)?;
-            s.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-            s.SetBrush(&g.compositor.CreateColorBrushWithColor(theme.glass().alpha(1.0).ui())?)?;
-            root.Children()?.InsertAtBottom(&s)?;
-        }
-        root.Children()?.InsertAtTop(&content)?;
-        Ok(Self { root, content, clip: g.compositor.CreateRoundedRectangleGeometry()? })
-    }
-
     pub fn resize(&self, w: f32, h: f32) -> Result<()> {
         let size = Vector2 { x: w, y: h };
         self.clip.SetSize(size)?;
@@ -87,6 +91,7 @@ impl Glass {
 }
 
 /// 뒤 배경의 색을 진하게 살리는 Direct2D 색 행렬 효과. 흐림은 Windows가 이미 넣어 준다.
+/// 가우시안 흐림 효과를 더하면 wuceffects.dll(26100)이 죽으므로 쓰지 않는다.
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
 struct Vivid;
 const SATURATION: f32 = 1.55;

@@ -117,7 +117,10 @@ impl Dock {
                     me.clone(),
                 )?;
                 let bar_h = size + PAD * 2.0;
-                let glass = Glass::new(&theme, (bar_h * 0.36).min(26.0), monitor.scale, true)?;
+                // Dock은 화면 아래 가운데에 놓인다. 아주 흐린 그림이라 막대 너비가 바뀌며 늘어나도 티가 나지 않는다.
+                let top = 1.0 - (bar_h + GAP) * monitor.scale / (monitor.rect.bottom - monitor.rect.top).max(1) as f32;
+                let still = crate::monitor::still(&monitor, &theme, [0.25, top.clamp(0.0, 1.0), 0.75, 1.0]);
+                let glass = Glass::over(&theme, (bar_h * 0.36).min(26.0), monitor.scale, true, still.as_ref())?;
                 let (slide, icons, labels) = (g.container()?, g.container()?, g.container()?);
                 slide.Children()?.InsertAtTop(&glass.root)?;
                 slide.Children()?.InsertAtTop(&icons)?;
